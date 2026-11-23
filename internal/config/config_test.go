@@ -15,3 +15,31 @@ func TestFailClosed(t *testing.T) {
 		t.Fatal("missing upstream configuration")
 	}
 }
+
+func TestPlatformConfig(t *testing.T) {
+	t.Setenv("DATA_MODE", "http")
+	t.Setenv("MCP_LISTEN_ADDR", "127.0.0.1")
+	t.Setenv("OPS_API_BASE_URL", "https://example.invalid")
+	t.Setenv("ALLOWED_SYSTEM_IDS", "SYS001")
+	t.Setenv("OPS_API_HEADER_NAME", "")
+	t.Setenv("OPS_API_HEADER_VALUE", "")
+	t.Setenv("OPS_API_KEY", "")
+	if _, e := Load(); e == nil {
+		t.Fatal("missing API key")
+	}
+	t.Setenv("OPS_API_KEY", "synthetic-secret")
+	t.Setenv("ITSM_MODEL_TYPES", `{"M1":"change","M2":"start_stop"}`)
+	c, e := Load()
+	if e != nil || c.Models["M2"] != "start_stop" {
+		t.Fatalf("%+v %v", c.Models, e)
+	}
+	t.Setenv("ITSM_MODEL_TYPES", `{"M1":"execute"}`)
+	if _, e := Load(); e == nil {
+		t.Fatal("invalid model type")
+	}
+	t.Setenv("ITSM_MODEL_TYPES", `{}`)
+	t.Setenv("MAX_UPSTREAM_PAGES", "101")
+	if _, e := Load(); e == nil {
+		t.Fatal("unbounded scan")
+	}
+}

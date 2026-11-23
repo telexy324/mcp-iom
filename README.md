@@ -1,6 +1,6 @@
 # 银行一体化运维 MCP Server
 
-Go 1.23.3 + Gin v1.10.1 + 官方 MCP Go SDK v1.0.0，提供三个只读工具。当前支持完整 Mock 演示；真实平台 HTTP 传输层已实现，字段映射等待实际接口契约。
+Go 1.23.3 + Gin v1.10.1 + 官方 MCP Go SDK v1.0.0，提供三个只读工具。当前支持完整 Mock 演示；已按提供的 CMDB/ITSM 文档实现只读接口适配，业务字段映射由部署配置指定。告警接口仍待文档。
 
 ## 本地运行
 
@@ -47,15 +47,33 @@ go test ./...
 
 `ALLOWED_SYSTEM_IDS=SYS001,SYS002` 可限制工具查询范围；HTTP 模式必填。该范围需由部署方批准，不等同于逐用户授权。静态令牌无法识别个人调用者，审计不伪造个人身份。
 
-`MAX_TEXT_LENGTH` 控制展示文本长度；描述中的常见凭据、邮箱、手机号和配置的令牌会被替换。真实接口接入时应根据平台字段继续完善脱敏；当前映射未开放。审计为 JSON 日志，记录工具调用 ID、查询范围、耗时、数量及成功状态，不记录完整结果或认证 Header。
+`MAX_TEXT_LENGTH` 控制展示文本长度；描述中的常见凭据、邮箱、手机号和配置的令牌会被替换。真实接口接入时应根据平台字段继续完善脱敏。审计为 JSON 日志，记录工具调用 ID、查询范围、耗时、数量及成功状态，不记录完整结果或认证 Header。
 
-## HTTP Provider 骨架
+## CMDB 与 ITSM 接入
 
-设置 DATA_MODE=http 时，必须有合法 OPS_API_BASE_URL、ALLOWED_SYSTEM_IDS，以及成对配置的认证 Header 名称和值；无认证的测试上游需将 Header 名称和值同时置空。缺配置启动失败，不回退 Mock。
+接口依据项目中的 `cmdb-openapi.docx` 和 `ITSM-openapi.docx`。仅调用查询接口，包括文档定义为 POST 的只读查询；不会调用创建、处理、更新、启停或删除接口。
 
-`internal/provider/http.go` 负责受限 GET 请求、参数编码、超时、响应体大小和上游状态处理。三个路径可配置。`internal/provider/adapter.go` 目前明确返回 `upstream_adapter_not_configured`，即使 HTTP 200 也不会把未知格式输出为空集合。
+设置 `DATA_MODE=http`、`OPS_API_BASE_URL`、`ALLOWED_SYSTEM_IDS` 和 `OPS_API_KEY`。两套接口通过同一网关基础地址访问（可包含路径前缀）。文档要求的 `apikey` 放在查询参数；`ITSM_APP_KEY` 可选，仅发给 ITSM。额外网关认证可用 `OPS_API_HEADER_NAME` / `OPS_API_HEADER_VALUE` 成对配置。网关访问日志应隐藏查询参数中的凭据。缺少基础配置启动失败，不回退 Mock。
 
-获得真实 API 文档后，在 Adapter 实现字段字典、权限、分页、数据范围校验和统一模型映射，补充契约测试，再切换生产数据。工具名称及输入字段保持稳定。
+CMDB 的 `system_id` 使用业务系统资源的 **id**，不是名称或自定义业务编码。配置 `CMDB_COMPONENT_RELATION` 为现场已确认的系统与直接配置项关系类型编码。适配器调用 `resources/get`、`resources/query_related`（第 0 页），以及 `relations/query`，返回直接关联的配置项和这些节点间已生效的关系；不递归推断拓扑。资源类型优先使用 `className`，缺失时输出 `unrecognized:<classCode>`；关系保留原始 `typeCode`。配置项、依赖各最多 `MAX_RESULTS` 条，未取完的数据标记 `truncated=true`。配置项总量未知时为 null。
+
+工单使用 `tickets/query`（第 1 页起）、`queryTicketFormById` 和 `getResRelation`。需要配置以下现场字段，例如：
+
+```sh
+# 以下字段编码仅为配置示例，须替换为实际流程模型定义
+ITSM_MODEL_TYPES='{"approved-change-model-id":"change","approved-start-stop-model-id":"start_stop"}'
+ITSM_SYSTEM_FIELD=business_system_id
+ITSM_ACTUAL_START_FIELD=actual_start
+ITSM_ACTUAL_END_FIELD=actual_end
+```
+
+`ITSM_MODEL_TYPES` 仅列出已批准查询的模型 ID。系统表单字段必须是字符串，值与 `system_id` 相同；实际起止时间字段必须是 RFC3339 字符串（含时区）。这份通用接口文档没有定义现场动态字段编码和时间值格式，因此本实现不猜测字段、不将无时区时间当作本地时间。若现场返回资源选择对象或其他时间格式，应根据脱敏样例补充映射。缺少映射时工具明确返回 `upstream_mapping_required`。
+
+工单列表的创建/更新时间不能代表实际执行时间，故不将用户时间窗口传给这些筛选字段。程序对批准模型进行有界分页扫描，读取表单后按系统、实际时间和关联 CI 过滤，再按实际开始时间倒序截取。`MAX_UPSTREAM_PAGES` 默认 10、最大 100，每页 `MAX_RESULTS` 条；超过扫描预算返回 `upstream_scan_limit_exceeded`，不会伪装成空结果或完整结果。扫描与各子请求均受工具整体超时约束。大规模历史查询应在确认平台支持实际时间字段筛选后扩展，当前可收窄批准模型范围。
+
+实际起止时间均为空的记录不纳入实际执行查询；仅一端存在、格式错误或系统字段缺失会明确报映射错误。`ITSM_EXECUTION_STATUS_FIELD` 可选，必须指向执行结果而非流程状态；未配置时 `status=unknown`，配置后未知字典值保留为 `unrecognized:<原值>`。不会将工单流程状态 3（已完成）解释为变更执行成功。`ITSM_DESCRIPTION_FIELD` 可选。关联 CI 按文档的嵌套数组结构解析；其他结构明确报错，待现场样例确认后扩展。
+
+告警尚无接口契约，继续返回 `upstream_adapter_not_configured`。Mock 三个工具保持可用。通过 `httptest` 契约测试验证鉴权参数、GET/POST、分页基数、表单映射、CI 过滤、扫描上限和异常响应；真实环境连通性与字段配置仍需联调。
 
 ## 百度千帆联调
 
@@ -67,4 +85,4 @@ go test ./...
 
 网关应保留 MCP 会话及协议 Header，允许 GET/POST/DELETE，不缓存或缓冲 SSE。401 检查服务令牌；403 检查 Origin 或系统范围；超时检查网络和上游；adapter_not_configured 表示真实平台映射尚未完成。
 
-阶段 A/B 已在本地实现，阶段 C 需在实际千帆环境验证。阶段 D 完成传输骨架，真实字段映射及平台验收待接口资料和测试环境就绪。
+阶段 A/B 已在本地实现，阶段 C 需在实际千帆环境验证。阶段 D 已实现 CMDB/ITSM 文档接口适配；现场模型配置、告警适配及平台验收仍需实际资料与测试环境。

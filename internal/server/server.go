@@ -66,7 +66,7 @@ func validateQuery(c config.Config, q *model.Query) error {
 var sensitive = regexp.MustCompile(`(?i)(password|secret|token|api[_-]?key)\s*[:=]\s*[^\s,;]+|[A-Z0-9._%+-]+@[A-Z0-9.-]+\.[A-Z]{2,}|\b1[3-9][0-9]{9}\b`)
 
 func clean(c config.Config, s string) string {
-	for _, v := range []string{c.Token, c.HeaderValue} {
+	for _, v := range []string{c.Token, c.HeaderValue, c.APIKey, c.AppKey} {
 		if v != "" {
 			s = strings.ReplaceAll(s, v, "[REDACTED]")
 		}

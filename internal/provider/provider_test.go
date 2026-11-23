@@ -48,7 +48,7 @@ func TestHTTPFailures(t *testing.T) {
 	for _, tc := range []struct {
 		status     int
 		body, want string
-	}{{401, "", "permission_denied"}, {500, "", "status_500"}, {200, "unknown", "adapter_not_configured"}, {200, strings.Repeat("x", 200), "too_large"}} {
+	}{{401, "", "permission_denied"}, {500, "", "status_500"}, {200, "unknown", "invalid_response"}, {200, strings.Repeat("x", 200), "too_large"}} {
 		t.Run(tc.want, func(t *testing.T) {
 			s := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { w.WriteHeader(tc.status); w.Write([]byte(tc.body)) }))
 			defer s.Close()
