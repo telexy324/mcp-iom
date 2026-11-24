@@ -10,6 +10,8 @@ COPY cmd/ ./cmd/
 COPY internal/ ./internal/
 RUN CGO_ENABLED=0 go build -mod=readonly -trimpath \
     -ldflags="-s -w" -o /out/server ./cmd/server
+RUN CGO_ENABLED=0 go build -mod=readonly -trimpath -o /out/ops-query ./cmd/ops-query
+RUN CGO_ENABLED=0 go build -mod=readonly -trimpath -o /out/mcp-client ./cmd/mcp-client
 
 FROM alpine:3.21 AS runtime
 
@@ -18,7 +20,7 @@ RUN apk add --no-cache ca-certificates tzdata \
     && adduser -S -D -H -u 10001 -G app app
 
 WORKDIR /app
-COPY --from=builder /out/server /app/server
+COPY --from=builder /out/ /app/
 COPY testdata/mock/ /app/testdata/mock/
 
 ENV PORT=8080 \

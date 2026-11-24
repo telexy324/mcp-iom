@@ -1,6 +1,6 @@
 # 银行一体化运维平台 MCP Server — 功能需求（features.md）
 
-> 版本：v0.2 / MVP（Gin HTTP 框架）  
+> 版本：v0.3 / MVP（Gin HTTP 框架，CMDB/ITSM 接口与独立联调）  
 > 开发语言：Go  
 > MCP SDK：`github.com/modelcontextprotocol/go-sdk/mcp`  
 > 接入方：银行内部百度千帆智能体（支持 Streamable HTTP）  
@@ -246,25 +246,46 @@ type OpsProvider interface {
 - 提供 `SYS001` 的可关联案例：CI001 的变更在 13:30～13:45，CI001 的告警出现在 14:01；另提供无关系统数据以验证过滤。
 - 保证演示数据不包含银行真实 IP、人员、工单及生产名称。
 
-### 5.2 HTTPProvider（预留并实现基本骨架）
+### 5.2 HTTPProvider（CMDB/ITSM 已实现，待现场验证）
 
-在平台 API 尚未确定时，只需要实现**可配置 HTTP Client + Adapter 结构**。在没有真实契约时，不要求完成具体字段映射或真实接口联调。
+接口依据仓库 `cmdb-openapi.docx`、`ITSM-openapi.docx`。仅实现只读操作；文档包含的创建、处理、更新、删除等操作不纳入范围，即使其 HTTP 方法是 GET 也不允许作为查询使用。
 
-建议的**占位 API 路径**（未来可通过配置调整）：
-
-| 功能 | 假设请求方式及路径 | 备注 |
+| 用途 | 方法 | 平台路径 |
 |---|---|---|
-| CMDB | `GET /api/cmdb/systems/{system_id}` | 占位示例 |
-| 变更 | `GET /api/changes?system_id=...&start_time=...&end_time=...` | 占位示例 |
-| 告警 | `GET /api/alerts?system_id=...&start_time=...&end_time=...` | 占位示例 |
+| 系统资源详情 | GET | `/store/openapi/v2/resources/get` |
+| 系统直接配置项 | POST | `/store/openapi/v2/resources/query_related` |
+| 已登记关系 | GET | `/store/openapi/v2/relations/query` |
+| 变更及启停工单列表 | POST | `/itsm/openapi/v3/tickets/query` |
+| 工单表单 | GET | `/itsm/openapi/v3/tickets/queryTicketFormById` |
+| 工单关联配置项 | GET | `/itsm/openapi/v3/tickets/getResRelation` |
 
-规范要求：
-- `OPS_API_BASE_URL` 控制服务地址，三个路径可分别配置；不得把接口域名硬编码。
-- 自定义上游认证由环境变量配置，至少支持静态 Header Key/Value；支持后续扩展为 token 获取机制。
-- API Key/Secret 仅在服务端保存，不写入 MCP 返回值和日志。
-- HTTP 请求必须带 `context`，设置合理超时；限制重试，不对非幂等请求自动重试（本期只读）。
-- API 返回解析放在独立 Adapter 文件；真实平台字段确定后再填充映射逻辑。未知响应格式须返回明确错误，不能默默输出空数组。
-- `DATA_MODE=http` 但缺少必要配置时，应启动失败并提示配置缺失，而不是回退成 Mock 后让用户误以为是真实数据。
+`system_id` 是 CMDB 业务系统资源 ID；系统与配置项关系编码由 `CMDB_COMPONENT_RELATION` 指定。配置项查询从第 0 页开始，只查询直接关联节点，超限标记截断。关系仅保留已生效的 APPLY 关系，不根据成员关系猜测因果关系。
+
+ITSM 从第 1 页开始扫描批准模型，读取表单后按系统、实际时间、CI 过滤。`ITSM_MODEL_TYPES` 映射模型 ID 到 change/start_stop；现场系统字段及实际时间字段必须配置。当前支持字符串系统 ID 和 RFC3339 时间；资源选择对象及其他时间格式必须依据样例扩展。创建时间不作为实际执行时间。超过 `MAX_UPSTREAM_PAGES` 返回明确错误，不输出不完整的成功结果。执行状态与流程状态分开处理。
+
+两套接口共用 `OPS_API_BASE_URL`，查询参数 `apikey` 来自 `OPS_API_KEY`，ITSM 可另带 `ITSM_APP_KEY` 的 appkey。额外认证 Header 可配置。请求带 context，受整体超时、响应体大小限制，不重试、不跟随重定向。HTTP 模式要求基础地址、API Key 和批准系统范围，缺失时启动失败。
+
+告警接口未在两份 Word 中定义；当前路径是占位配置，真实模式返回 `upstream_adapter_not_configured`。不得将告警标记为已对接。
+
+### 5.3 联调元数据查询（新增）
+
+为确认现场编码，增加以下固定白名单查询，供运维人员通过 `cmd/ops-query` 使用，不注册额外 MCP 业务工具，不提供任意 URL 代理。
+
+| 命令 query | 平台 GET 路径 | filter 参数 |
+|---|---|---|
+| cmdb_relation_types | `/store/openapi/v2/models/relations/types/get_all` | 不接受 |
+| cmdb_attributes | `/store/openapi/v2/models/attrs/get_by_class` | 必填 class_code |
+| itsm_fields | `/itsm/openapi/v3/field/query` | 可选 keyword |
+
+仅返回 id、code、name、type 与查询元数据；不返回字段默认值、外部认证 headers 等字段。结果按 MAX_RESULTS 截取，真实统计返回数组长度，设置 truncated；上游响应仍受 MAX_RESPONSE_BYTES 限制。ITSM 文档的 counts 样例为字符串 `"2,"`，与字段表的 integer 描述冲突，因此该无分页接口以 field_list 数组长度统计，不解析这个有歧义的计数值。未知 JSON 结构报错，不能当成空数组。
+
+元数据查询使用配置的平台账号权限，仅供有权限的运维人员手动执行，不代表逐业务系统授权。CLI 仍要求 HTTP 模式基础配置；ALLOWED_SYSTEM_IDS 约束业务查询，不对平台字段字典做系统归属过滤。
+
+### 5.4 不依赖千帆的调试入口（新增）
+
+`cmd/mcp-client` 使用官方 SDK 连接已有 `/mcp`：不传 tool 时发现工具，传 tool 和 args 时调用工具；令牌从 MCP_AUTH_TOKEN 环境变量获取。协议初始化、会话与关闭交给 SDK。工具错误以非零退出码返回。
+
+联调顺序：查询关系/字段编码 → 配置 HTTP Provider → 启动服务器 → 独立 Client 调用 CMDB/ITSM → 核对结果 → 千帆可用后验证编排。Docker 镜像包含 server、ops-query、mcp-client；无需内网安装 Node.js。元数据 CLI 直接调用平台，业务 CLI 经过 MCP 校验、范围控制、脱敏及审计。
 
 ## 6. 配置规范
 
@@ -282,12 +303,25 @@ MCP_LISTEN_ADDR=127.0.0.1
 
 # 后续真实平台接口
 OPS_API_BASE_URL=
-OPS_CMDB_PATH=/api/cmdb/systems/{system_id}
-OPS_CHANGES_PATH=/api/changes
+OPS_CMDB_PATH=/store/openapi/v2/resources/get
+OPS_CHANGES_PATH=/itsm/openapi/v3/tickets/query
 OPS_ALERTS_PATH=/api/alerts
-OPS_API_HEADER_NAME=api_key
+OPS_API_HEADER_NAME=
 OPS_API_HEADER_VALUE=
 
+OPS_API_KEY=
+ITSM_APP_KEY=
+ALLOWED_SYSTEM_IDS=
+CMDB_COMPONENT_RELATION=
+ITSM_MODEL_TYPES={}
+ITSM_SYSTEM_FIELD=
+ITSM_ACTUAL_START_FIELD=
+ITSM_ACTUAL_END_FIELD=
+ITSM_EXECUTION_STATUS_FIELD=
+ITSM_DESCRIPTION_FIELD=
+MAX_UPSTREAM_PAGES=10
+MAX_RESPONSE_BYTES=1048576
+MAX_TEXT_LENGTH=1024
 HTTP_TIMEOUT_SECONDS=10
 MAX_QUERY_DAYS=7
 MAX_RESULTS=100
@@ -358,7 +392,7 @@ bank-ops-mcp/
 - 验证 `initialize`、`tools/list`、`tools/call`，确认三个工具均可发现、可按参数调用。
 - 千帆工作流示例：获取 CMDB -> 查询变更与告警 -> 结合人工上传的维护手册 -> 形成有来源的排查建议。
 
-### 阶段 D：预留真实平台接口
+### 阶段 D：真实平台适配与独立联调
 
 - 根据一体化运维平台实际文档确认 API 地址、认证方式、字段字典、分页、数据权限、时间字段与关联标识。
 - 补齐 `HTTPProvider` 对应 Adapter，使用测试环境验证。
@@ -368,6 +402,10 @@ bank-ops-mcp/
 ## 10. 验收标准
 
 ### 技术验收
+
+- [ ] 三类元数据查询契约测试通过，验证路径、参数、脱敏、截断与异常结构。
+- [ ] 独立 MCP Client 可发现并调用已有三个业务工具，无需千帆。
+- [ ] 现场 CMDB/ITSM 编码、字段与实际响应验证通过；告警保持待接入状态。
 
 - [ ] `go build ./...` 通过，`go test ./...` 通过。
 - [ ] `DATA_MODE=mock` 可以独立启动；Gin 的 `GET /healthz` 返回健康状态（不暴露内部环境信息）。

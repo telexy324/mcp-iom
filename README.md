@@ -86,3 +86,40 @@ ITSM_ACTUAL_END_FIELD=actual_end
 网关应保留 MCP 会话及协议 Header，允许 GET/POST/DELETE，不缓存或缓冲 SSE。401 检查服务令牌；403 检查 Origin 或系统范围；超时检查网络和上游；adapter_not_configured 表示真实平台映射尚未完成。
 
 阶段 A/B 已在本地实现，阶段 C 需在实际千帆环境验证。阶段 D 已实现 CMDB/ITSM 文档接口适配；现场模型配置、告警适配及平台验收仍需实际资料与测试环境。
+
+## 不依赖千帆的接口联调
+
+先配置 HTTP 模式、平台 API Key、基础地址和批准系统范围，加载环境变量后执行元数据查询：
+
+```sh
+set -a
+. ./.env
+set +a
+go run ./cmd/ops-query -query cmdb_relation_types
+go run ./cmd/ops-query -query cmdb_attributes -filter BusinessSystem
+go run ./cmd/ops-query -query itsm_fields -filter 实际
+```
+
+BusinessSystem 是示例类型编码，须按现场修改。结果用于确认 CMDB_COMPONENT_RELATION 与 ITSM 表单字段编码；不自动推断映射。命令仅输出 id/code/name/type，不输出字段默认值、外部请求 Header。总量按响应数组统计，超过 MAX_RESULTS 截断。元数据查询继承平台账号权限，应由有权限的运维人员执行。
+
+启动服务器后，在另一个终端使用官方 SDK 客户端测试：
+
+```sh
+export MCP_AUTH_TOKEN='与服务器一致的令牌'
+go run ./cmd/mcp-client -endpoint http://127.0.0.1:8080/mcp
+go run ./cmd/mcp-client -tool get_system_info -args '{"system_id":"实际系统资源ID"}'
+go run ./cmd/mcp-client -tool search_changes -args '{"system_id":"实际系统资源ID","start_time":"2026-11-23T00:00:00+08:00","end_time":"2026-11-24T00:00:00+08:00","limit":10}'
+```
+
+空 tool 执行工具发现；业务错误输出 MCP 结果并以非零退出码退出。时间和系统 ID 请替换成已知测试记录。HTTP 模式的告警仍未接入。
+
+新版镜像包含调试二进制：
+
+```sh
+docker exec mcp-iom /app/ops-query -query cmdb_relation_types
+docker exec mcp-iom /app/mcp-client -tool get_system_info -args '{"system_id":"实际系统资源ID"}'
+```
+
+上述命令继承容器配置；自定义 PORT 或 MCP_PATH 时给 mcp-client 传入对应 endpoint。也可在联网构建环境使用 `CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -o ops-query ./cmd/ops-query` 编译独立程序带入内网，ARM 服务器改用 arm64；mcp-client 同理。
+
+Docker `--env-file` 中 JSON 外层不加单引号，例如 `ITSM_MODEL_TYPES={"实际模型ID":"change"}`；shell 加载时应保留外层单引号。不要把凭据写入镜像或提交到仓库。
