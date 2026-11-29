@@ -55,12 +55,15 @@ func TestMCP(t *testing.T) {
 	}
 	defer session.Close()
 	list, e := session.ListTools(ctx, nil)
-	if e != nil || len(list.Tools) != 3 {
+	if e != nil || len(list.Tools) != 4 {
 		t.Fatalf("list: %v %v", list, e)
 	}
-	for _, name := range []string{"get_system_info", "search_changes", "get_alerts"} {
+	for _, name := range []string{"get_system_info", "search_changes", "get_alerts", "get_metrics"} {
 		args := map[string]any{"system_id": "SYS001"}
-		if name != "get_system_info" {
+		if name == "get_metrics" {
+			args["ci_id"] = "CI001"
+			args["metrics"] = []string{"system.cpu.pct_usage"}
+		} else if name != "get_system_info" {
 			args["start_time"] = "2026-11-13T13:00:00+08:00"
 			args["end_time"] = "2026-11-13T15:00:00+08:00"
 			args["ci_ids"] = []string{"CI001"}
@@ -93,5 +96,24 @@ func TestValidation(t *testing.T) {
 	}
 	if clean(c, "password=abcdef") != "[REDACTED]" {
 		t.Fatal("redaction")
+	}
+}
+
+func TestMetricValidation(t *testing.T) {
+	c, _ := config.Load()
+	for _, q := range []model.MonitorQuery{
+		{SystemID: "SYS001", CIID: "../x", Metrics: []string{"cpu"}},
+		{SystemID: "SYS001", CIID: "CI001"},
+		{SystemID: "SYS001", CIID: "CI001", Metrics: []string{"cpu", "cpu"}},
+		{SystemID: "SYS001", CIID: "CI001", Metrics: []string{"cpu;drop"}},
+		{SystemID: "SYS001", CIID: "CI001", Metrics: []string{"cpu"}, Limit: 101},
+	} {
+		if validateMetrics(c, &q) == nil {
+			t.Fatalf("accepted %+v", q)
+		}
+	}
+	q := model.MonitorQuery{SystemID: "SYS001", CIID: "CI001", Metrics: []string{"system.cpu.pct_usage"}}
+	if e := validateMetrics(c, &q); e != nil || q.Limit != c.MaxResults {
+		t.Fatalf("%+v %v", q, e)
 	}
 }

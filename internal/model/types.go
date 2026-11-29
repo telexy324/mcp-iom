@@ -70,3 +70,22 @@ type Query struct {
 	End      string   `json:"end_time"`
 	Limit    int      `json:"limit,omitempty"`
 }
+
+// Monitor values are latest recorded values; retrieval time is not sample time.
+type MonitorQuery struct {
+	SystemID string   `json:"system_id"`
+	CIID     string   `json:"ci_id"`
+	Metrics  []string `json:"metrics"`
+	Limit    int      `json:"limit,omitempty"`
+}
+type MetricValue struct {
+	Code  string `json:"code"`
+	Value string `json:"value"`
+	Tags  *bool  `json:"tags"`
+}
+type MonitorResult struct {
+	SystemID string        `json:"system_id"`
+	CIID     string        `json:"ci_id"`
+	Values   []MetricValue `json:"values"`
+	Meta     Meta          `json:"meta"`
+}

@@ -1,0 +1,9 @@
+[
+  {"system_id":"SYS001","ci_id":"CI001","values":[
+    {"code":"system.cpu.pct_usage","value":"23.5","tags":false},
+    {"code":"system.mem.pct_usage","value":"61.2","tags":false}
+  ]},
+  {"system_id":"SYS002","ci_id":"CI003","values":[
+    {"code":"system.cpu.pct_usage","value":"7.0","tags":false}
+  ]}
+]

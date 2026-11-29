@@ -4,7 +4,7 @@
 > 开发语言：Go  
 > MCP SDK：`github.com/modelcontextprotocol/go-sdk/mcp`  
 > 接入方：银行内部百度千帆智能体（支持 Streamable HTTP）  
-> 目标：以最小开发量实现三个只读运维工具，先 Mock 联调，后续替换为一体化运维平台真实 HTTP API。
+> 目标：以最小开发量实现四个只读运维工具，先 Mock 联调，后续替换为一体化运维平台真实 HTTP API。
 
 ## 1. 项目目标与边界
 
@@ -12,7 +12,8 @@
 
 1. 查询业务系统的 CMDB 信息与已登记的依赖关系；
 2. 查询指定系统或配置项在时间段内的变更工单及服务器启停记录；
-3. 查询指定系统或配置项在时间段内的监控告警。
+3. 查询指定系统或配置项在时间段内的监控告警；
+4. 查询指定系统下配置项的最近监控指标值（2026-11-29 扩展）。
 
 在千帆中可通过自然语言触发这些工具，例如：
 
@@ -49,7 +50,7 @@ Gin 只是 HTTP 服务容器，**MCP SDK 仍是协议实现者**。优先通过 
 
 ```go
 s := mcp.NewServer(&mcp.Implementation{Name: "bank-ops-mcp", Version: "0.1.0"}, nil)
-// ... 使用 mcp.AddTool(s, ...) 注册三个工具 ...
+// ... 使用 mcp.AddTool(s, ...) 注册四个工具 ...
 mcpHandler := mcp.NewStreamableHTTPHandler(
     func(r *http.Request) *mcp.Server { return s },
     &mcp.StreamableHTTPOptions{JSONResponse: true},
@@ -82,6 +83,7 @@ Gin HTTP Server: /mcp (MCP SDK Handler)
        +-- Tool: get_system_info
        +-- Tool: search_changes
        +-- Tool: get_alerts
+       +-- Tool: get_metrics
        |
        v
 输入校验 -> 授权检查 -> 查询限制 -> Provider/Adapter -> 标准化响应
@@ -97,7 +99,7 @@ Gin HTTP Server: /mcp (MCP SDK Handler)
 
 ## 4. MCP 工具定义
 
-三个工具均为**只读工具**。所有工具均应在描述中标明数据来源和适用范围。无数据应返回空集合及查询元数据，不得编造结果。
+四个工具均为**只读工具**。所有工具均应在描述中标明数据来源和适用范围。无数据应返回空集合及查询元数据，不得编造结果。
 
 ### 4.1 `get_system_info`：CMDB 查询
 
@@ -234,6 +236,7 @@ type OpsProvider interface {
     GetSystemInfo(ctx context.Context, systemID string) (SystemInfo, error)
     SearchChanges(ctx context.Context, query QueryFilter) (ChangeSearchResult, error)
     GetAlerts(ctx context.Context, query QueryFilter) (AlertSearchResult, error)
+    GetMetrics(ctx context.Context, query MonitorQuery) (MonitorResult, error)
 }
 ```
 
@@ -265,7 +268,15 @@ ITSM 从第 1 页开始扫描批准模型，读取表单后按系统、实际时
 
 两套接口共用 `OPS_API_BASE_URL`，查询参数 `apikey` 来自 `OPS_API_KEY`，ITSM 可另带 `ITSM_APP_KEY` 的 appkey。额外认证 Header 可配置。请求带 context，受整体超时、响应体大小限制，不重试、不跟随重定向。HTTP 模式要求基础地址、API Key 和批准系统范围，缺失时启动失败。
 
-告警接口未在两份 Word 中定义；当前路径是占位配置，真实模式返回 `upstream_adapter_not_configured`。不得将告警标记为已对接。
+2026-11-29 根据新增 Alert/Monitor R18 文档开发：告警调用 GET `/alert/openapi/v2/incident/query`，必要时调用 GET `/alert/openapi/v2/incident/getIncidentById`；监控调用 POST `/monitor/openapi/v2/ci/getCiLastMetricValue`。告警列表外层结构在文档中缺失，必须通过 ALERT_LIST_JSON_POINTER 配置，不应将本地契约测试等同于真实平台联调。详细配置与错误规则见 README 的 Alert/Monitor 章节。
+
+### 5.2.1 告警与监控约定
+
+- 告警 firstBegin/firstEnd 对应首次发生时间，pageNo 从 1 开始，resObjectId 对应 CMDB CI。支持毫秒/秒时间单位配置；本地再次按半开窗口过滤，保留源 count。
+- 告警等级按 R18 定义转换，未知等级保留原值。完整扫描后统计 total_count；扫描预算用完必须报错。
+- 两种查询均验证 CI 属于批准系统的直接配置项，不能通过传入其他 CI 绕过范围限制。
+- 新增 `get_metrics` 输入 system_id、ci_id、metrics、可选 limit；输出 system_id、ci_id、values（code、value、tags）与 meta。仅查询最近值，不生成历史曲线，不推断单位、采样时间或缺失值。
+- Monitor Mock 数据来自 testdata/mock/metrics.json；原有三个工具输入保持不变。
 
 ### 5.3 联调元数据查询（新增）
 
@@ -305,7 +316,11 @@ MCP_LISTEN_ADDR=127.0.0.1
 OPS_API_BASE_URL=
 OPS_CMDB_PATH=/store/openapi/v2/resources/get
 OPS_CHANGES_PATH=/itsm/openapi/v3/tickets/query
-OPS_ALERTS_PATH=/api/alerts
+OPS_ALERTS_PATH=/alert/openapi/v2/incident/query
+ALERT_LIST_JSON_POINTER=
+ALERT_TOTAL_JSON_POINTER=
+ALERT_TIME_UNIT=milliseconds
+OPS_MONITOR_PATH=/monitor/openapi/v2/ci/getCiLastMetricValue
 OPS_API_HEADER_NAME=
 OPS_API_HEADER_VALUE=
 
@@ -332,7 +347,7 @@ LOG_LEVEL=info
 
 ## 7. 安全与运维要求（MVP 必须）
 
-1. **只读：** 仅注册 3 个查询工具，不提供任何重启、启停、变更执行、SQL/Shell 执行工具。
+1. **只读：** 仅注册 4 个查询工具（含新增 get_metrics），不提供任何重启、启停、变更执行、SQL/Shell 执行工具。
 2. **入口访问控制：** 跨主机部署时必须校验 MCP 请求 Header 中的服务令牌，并限制网络访问来源；不能仅依赖千帆端提示词。PoC 可使用静态服务令牌，正式上线前明确用户身份传递与授权模型。
 3. **权限边界：** 不允许借助 MCP 共用账号绕过原平台的业务系统数据权限。无法取得调用者身份及资源授权时，只允许使用批准的低敏测试数据或受控查询范围，不得直接开放全量生产查询。
 4. **查询限制：** 必须限制时间跨度、单次结果条数、输入长度、上游响应体大小和请求超时时间；阻止无限制检索。
@@ -350,7 +365,7 @@ bank-ops-mcp/
 ├── cmd/server/main.go                # 启动 Gin + MCP SDK Handler
 ├── internal/config/config.go         # 环境变量配置
 ├── internal/model/types.go           # 输入/输出结构体
-├── internal/tools/register.go        # 三个 MCP 工具注册
+├── internal/tools/register.go        # 四个 MCP 工具注册
 ├── internal/provider/provider.go     # OpsProvider 接口
 ├── internal/provider/mock.go         # Mock 数据查询
 ├── internal/provider/http.go         # HTTP Client 骨架
@@ -377,19 +392,19 @@ bank-ops-mcp/
 - 用 Gin Middleware 对 `/mcp` 的 GET/POST/DELETE 请求统一做服务令牌校验；勿让 `/mcp` 某个方法绕过认证。加入 `MCP_AUTH_TOKEN` 可选配置（仅限本地测试为空），跨主机配置必须启用。
 - 用独立 MCP Client 或 Inspector 进行本地验证。
 
-### 阶段 B：三个 Mock 工具
+### 阶段 B：四个 Mock 工具
 
 - 定义 `OpsProvider` 接口与统一模型。
-- 实现 `MockProvider` 和三个 Tool。
+- 实现 `MockProvider` 和四个 Tool。
 - 增加字段校验、按系统与时间过滤、分页/数量限制、异常响应、审计日志。
-- 使用模拟故障完成三个工具的联动演示。
+- 使用模拟故障完成四个工具的联动演示。
 
 ### 阶段 C：百度千帆联调
 
 - 千帆中创建第三方 MCP 工具，传输方式选择 **Streamable HTTP**。
 - URL 填写 `https://<经批准的内网域名>/mcp`（测试环境可使用可达的内网地址）。
 - 在 Headers 中填写约定的服务端认证 Header（如 `Authorization: Bearer <token>`，与代码保持一致）。
-- 验证 `initialize`、`tools/list`、`tools/call`，确认三个工具均可发现、可按参数调用。
+- 验证 `initialize`、`tools/list`、`tools/call`，确认四个工具均可发现、可按参数调用。
 - 千帆工作流示例：获取 CMDB -> 查询变更与告警 -> 结合人工上传的维护手册 -> 形成有来源的排查建议。
 
 ### 阶段 D：真实平台适配与独立联调
@@ -404,15 +419,15 @@ bank-ops-mcp/
 ### 技术验收
 
 - [ ] 三类元数据查询契约测试通过，验证路径、参数、脱敏、截断与异常结构。
-- [ ] 独立 MCP Client 可发现并调用已有三个业务工具，无需千帆。
-- [ ] 现场 CMDB/ITSM 编码、字段与实际响应验证通过；告警保持待接入状态。
+- [ ] 独立 MCP Client 可发现并调用已有四个业务工具，无需千帆。
+- [ ] 现场 CMDB/ITSM 编码、字段与实际响应验证通过；Alert 列表外层结构、时间单位和 Monitor 最近值响应经现场确认。
 
 - [ ] `go build ./...` 通过，`go test ./...` 通过。
 - [ ] `DATA_MODE=mock` 可以独立启动；Gin 的 `GET /healthz` 返回健康状态（不暴露内部环境信息）。
 - [ ] `/mcp` 通过 Gin 挂载的 SDK Handler 处理；支持 SDK 所需的 HTTP 方法、状态码、响应头和流式行为，不被自定义中间件破坏。
 - [ ] 千帆或标准 MCP Client 能连接 `/mcp`，完成初始化及工具发现。
-- [ ] `tools/list` 能发现恰好三个业务工具：`get_system_info`、`search_changes`、`get_alerts`。
-- [ ] 三个工具能按入参查询 Mock 数据，输出符合本文约定的结构化 JSON。
+- [ ] `tools/list` 能发现恰好四个业务工具：`get_system_info`、`search_changes`、`get_alerts`、`get_metrics`。
+- [ ] 四个工具能按入参查询 Mock 数据，输出符合本文约定的结构化 JSON。
 - [ ] 无效时间、缺少系统 ID、超出限制的查询会收到明确错误。
 - [ ] 无数据与上游失败被正确区分。
 - [ ] 入口认证生效；无效 token 无法调用工具；日志中没有密钥。
@@ -454,4 +469,4 @@ bank-ops-mcp/
 
 ---
 
-**交付重点：** 先确保“百度千帆 -> MCP -> 三个 Mock 查询工具”完整跑通，再根据行内一体化运维平台的接口调研结果接入真实数据。不要提前开发与当前目标无关的复杂功能。
+**交付重点：** 先确保“百度千帆 -> MCP -> 四个 Mock 查询工具”完整跑通，再根据行内一体化运维平台的接口调研结果接入真实数据。不要提前开发与当前目标无关的复杂功能。

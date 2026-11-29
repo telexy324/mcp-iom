@@ -78,6 +78,31 @@ func clean(c config.Config, s string) string {
 	}
 	return s
 }
+
+var metricCode = regexp.MustCompile(`^[A-Za-z0-9_.:-]{1,128}$`)
+
+func validateMetrics(c config.Config, q *model.MonitorQuery) error {
+	if e := validateID(c, q.SystemID); e != nil {
+		return e
+	}
+	if !identifier.MatchString(q.CIID) || len(q.Metrics) == 0 || len(q.Metrics) > c.MaxResults {
+		return fmt.Errorf("invalid_argument: ci_id and bounded metrics required")
+	}
+	seen := map[string]bool{}
+	for _, code := range q.Metrics {
+		if !metricCode.MatchString(code) || seen[code] {
+			return fmt.Errorf("invalid_argument: invalid or duplicate metric code")
+		}
+		seen[code] = true
+	}
+	if q.Limit == 0 {
+		q.Limit = c.MaxResults
+	}
+	if q.Limit < 1 || q.Limit > c.MaxResults {
+		return fmt.Errorf("invalid_argument: limit out of range")
+	}
+	return nil
+}
 func audit(log *slog.Logger, name string, q model.Query, start time.Time, n int, err error) {
 	if !identifier.MatchString(q.SystemID) {
 		q.SystemID = "[INVALID]"
@@ -150,8 +175,27 @@ func New(c config.Config, p provider.OpsProvider, log *slog.Logger) http.Handler
 		defer cancel()
 		out, err = p.GetAlerts(ctx, q)
 		for i := range out.Alerts {
+			out.Alerts[i].ID = clean(c, out.Alerts[i].ID)
+			out.Alerts[i].Severity = clean(c, out.Alerts[i].Severity)
 			out.Alerts[i].Name = clean(c, out.Alerts[i].Name)
 			out.Alerts[i].Summary = clean(c, out.Alerts[i].Summary)
+		}
+		return
+	})
+	mcp.AddTool(s, &mcp.Tool{Name: "get_metrics", Description: "Read-only latest recorded Monitor values for a CMDB-verified CI. Does not retrieve historical or force immediate collection. Sample time is unavailable; meta.retrieved_at is query time.", Annotations: &mcp.ToolAnnotations{ReadOnlyHint: true}}, func(ctx context.Context, r *mcp.CallToolRequest, q model.MonitorQuery) (result *mcp.CallToolResult, out model.MonitorResult, err error) {
+		start := time.Now()
+		defer func() {
+			audit(log, "get_metrics", model.Query{SystemID: q.SystemID, CIIDs: []string{q.CIID}, Limit: q.Limit}, start, len(out.Values), err)
+		}()
+		if err = validateMetrics(c, &q); err != nil {
+			return
+		}
+		ctx, cancel := context.WithTimeout(ctx, time.Duration(c.Timeout)*time.Second)
+		defer cancel()
+		out, err = p.GetMetrics(ctx, q)
+		for i := range out.Values {
+			out.Values[i].Code = clean(c, out.Values[i].Code)
+			out.Values[i].Value = clean(c, out.Values[i].Value)
 		}
 		return
 	})

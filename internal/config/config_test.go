@@ -43,3 +43,20 @@ func TestPlatformConfig(t *testing.T) {
 		t.Fatal("unbounded scan")
 	}
 }
+
+func TestAlertMappingConfig(t *testing.T) {
+	t.Setenv("ALERT_LIST_JSON_POINTER", "data.items")
+	if _, e := Load(); e == nil {
+		t.Fatal("invalid JSON pointer")
+	}
+	t.Setenv("ALERT_LIST_JSON_POINTER", "/data/items")
+	t.Setenv("ALERT_TIME_UNIT", "minutes")
+	if _, e := Load(); e == nil {
+		t.Fatal("unsupported time unit")
+	}
+	t.Setenv("ALERT_TIME_UNIT", "milliseconds")
+	c, e := Load()
+	if e != nil || c.AlertListPath != "/data/items" {
+		t.Fatalf("%v", e)
+	}
+}

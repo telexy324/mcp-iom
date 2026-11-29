@@ -4,6 +4,7 @@ import (
 	"bank-ops-mcp/internal/model"
 	"context"
 	"encoding/json"
+	"fmt"
 	"os"
 	"path/filepath"
 	"sort"
@@ -11,6 +12,7 @@ import (
 )
 
 type Mock struct {
+	Metrics []model.MonitorResult
 	Systems []model.SystemInfo
 	Changes []model.Change
 	Alerts  []model.Alert
@@ -21,7 +23,7 @@ func NewMock(dir string) (*Mock, error) {
 	for _, f := range []struct {
 		name string
 		dst  any
-	}{{"cmdb.json", &m.Systems}, {"changes.json", &m.Changes}, {"alerts.json", &m.Alerts}} {
+	}{{"cmdb.json", &m.Systems}, {"changes.json", &m.Changes}, {"alerts.json", &m.Alerts}, {"metrics.json", &m.Metrics}} {
 		b, e := os.ReadFile(filepath.Join(dir, f.name))
 		if e != nil {
 			return nil, e
@@ -111,4 +113,35 @@ func (m *Mock) GetAlerts(ctx context.Context, q model.Query) (model.AlertResult,
 		r.Alerts = r.Alerts[:q.Limit]
 	}
 	return r, nil
+}
+
+func (m *Mock) GetMetrics(ctx context.Context, q model.MonitorQuery) (model.MonitorResult, error) {
+	out := model.MonitorResult{SystemID: q.SystemID, CIID: q.CIID, Values: []model.MetricValue{}}
+	system, e := m.GetSystemInfo(ctx, q.SystemID)
+	if e != nil {
+		return out, e
+	}
+	allowed := false
+	for _, ci := range system.Components {
+		if ci.CIID == q.CIID {
+			allowed = true
+		}
+	}
+	if !allowed {
+		return out, fmt.Errorf("permission_denied: CI outside system")
+	}
+	for _, r := range m.Metrics {
+		if r.SystemID == q.SystemID && r.CIID == q.CIID {
+			for _, v := range r.Values {
+				if matches(q.Metrics, v.Code) {
+					out.Values = append(out.Values, v)
+				}
+			}
+		}
+	}
+	out.Meta = meta("mock_monitor_latest", len(out.Values), q.Limit)
+	if len(out.Values) > q.Limit {
+		out.Values = out.Values[:q.Limit]
+	}
+	return out, nil
 }

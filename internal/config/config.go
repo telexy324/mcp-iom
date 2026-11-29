@@ -17,6 +17,7 @@ type Config struct {
 	APIKey, AppKey, RelationType, SystemField, StartField, EndField, StatusField, DescriptionField                                 string
 	Models                                                                                                                         map[string]string
 	MaxPages                                                                                                                       int
+	AlertListPath, AlertTotalPath, AlertTimeUnit, MonitorPath                                                                      string
 }
 
 func env(k, d string) string {
@@ -26,7 +27,19 @@ func env(k, d string) string {
 	return d
 }
 func Load() (c Config, err error) {
-	c = Config{Addr: env("MCP_LISTEN_ADDR", "127.0.0.1"), Port: env("PORT", "8080"), Path: env("MCP_PATH", "/mcp"), Token: env("MCP_AUTH_TOKEN", ""), Mode: env("DATA_MODE", "mock"), MockDir: env("MOCK_DATA_DIR", "testdata/mock"), BaseURL: env("OPS_API_BASE_URL", ""), HeaderName: env("OPS_API_HEADER_NAME", ""), HeaderValue: env("OPS_API_HEADER_VALUE", ""), CMDBPath: env("OPS_CMDB_PATH", "/store/openapi/v2/resources/get"), ChangesPath: env("OPS_CHANGES_PATH", "/itsm/openapi/v3/tickets/query"), AlertsPath: env("OPS_ALERTS_PATH", "/api/alerts"), GinMode: env("GIN_MODE", "debug"), LogLevel: env("LOG_LEVEL", "info")}
+	c = Config{Addr: env("MCP_LISTEN_ADDR", "127.0.0.1"), Port: env("PORT", "8080"), Path: env("MCP_PATH", "/mcp"), Token: env("MCP_AUTH_TOKEN", ""), Mode: env("DATA_MODE", "mock"), MockDir: env("MOCK_DATA_DIR", "testdata/mock"), BaseURL: env("OPS_API_BASE_URL", ""), HeaderName: env("OPS_API_HEADER_NAME", ""), HeaderValue: env("OPS_API_HEADER_VALUE", ""), CMDBPath: env("OPS_CMDB_PATH", "/store/openapi/v2/resources/get"), ChangesPath: env("OPS_CHANGES_PATH", "/itsm/openapi/v3/tickets/query"), AlertsPath: env("OPS_ALERTS_PATH", "/alert/openapi/v2/incident/query"), GinMode: env("GIN_MODE", "debug"), LogLevel: env("LOG_LEVEL", "info")}
+	c.AlertListPath = env("ALERT_LIST_JSON_POINTER", "")
+	c.AlertTotalPath = env("ALERT_TOTAL_JSON_POINTER", "")
+	c.AlertTimeUnit = env("ALERT_TIME_UNIT", "milliseconds")
+	c.MonitorPath = env("OPS_MONITOR_PATH", "/monitor/openapi/v2/ci/getCiLastMetricValue")
+	if c.AlertTimeUnit != "milliseconds" && c.AlertTimeUnit != "seconds" {
+		return c, fmt.Errorf("invalid ALERT_TIME_UNIT")
+	}
+	for _, path := range []string{c.AlertListPath, c.AlertTotalPath} {
+		if path != "" && path != "$" && !strings.HasPrefix(path, "/") {
+			return c, fmt.Errorf("invalid alert JSON pointer")
+		}
+	}
 	c.APIKey = env("OPS_API_KEY", "")
 	c.AppKey = env("ITSM_APP_KEY", "")
 	c.RelationType = env("CMDB_COMPONENT_RELATION", "")

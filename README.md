@@ -1,6 +1,6 @@
 # 银行一体化运维 MCP Server
 
-Go 1.23.3 + Gin v1.10.1 + 官方 MCP Go SDK v1.0.0，提供三个只读工具。当前支持完整 Mock 演示；已按提供的 CMDB/ITSM 文档实现只读接口适配，业务字段映射由部署配置指定。告警接口仍待文档。
+Go 1.23.3 + Gin v1.10.1 + 官方 MCP Go SDK v1.0.0，提供四个只读工具。当前支持完整 Mock 演示；已按提供的 CMDB/ITSM 文档实现只读接口适配，业务字段映射由部署配置指定。已按 R18 文档加入 Alert 告警与 Monitor 最近指标值查询；告警列表响应外层结构待现场样例确认。
 
 ## 本地运行
 
@@ -21,17 +21,18 @@ go build ./...
 go test ./...
 ```
 
-协议集成测试使用官方 MCP Client，真实验证 initialize、tools/list、三个工具调用、结构化输出、参数错误及 GET/POST/DELETE 鉴权。
+协议集成测试使用官方 MCP Client，真实验证 initialize、tools/list、四个工具调用、结构化输出、参数错误及 GET/POST/DELETE 鉴权。
 
 ## 工具与查询规则
 
 - `get_system_info`：输入 `system_id`，返回配置项与已登记依赖。未知系统返回空配置项和空依赖。
 - `search_changes`：必填 `system_id`、`start_time`、`end_time`；可选 `ci_ids`、`limit`。返回实际执行时间与窗口重叠的变更/启停记录，按开始时间倒序；计划记录不纳入实际执行查询。
 - `get_alerts`：参数同上，按首次发生时间落在 `[start_time,end_time)` 内过滤，按首次发生时间倒序。
+- `get_metrics`：必填 `system_id`、`ci_id`、`metrics`，可选 `limit`；返回最近记录的指标值，不接受历史时间窗口。
 
 标识符为 1～64 个 ASCII 字母、数字、下划线或短横线；CI 筛选最多 100 个。时间必须为带时区 RFC3339，开始早于结束，默认最大 7 天。limit 省略或为 0 时默认 50（受 MAX_RESULTS 限制）；负数或超上限返回错误。默认上限 100，配置不得大于 100。变更区间末端等于窗口开始时视为重叠，开始等于窗口结束时排除。
 
-所有列表均返回来源、查询时间、实际返回条数、过滤后总条数及截断标记。告警 count 是模拟数据提供的事件次数，total_count 是告警记录数量。HTTP 后续若无法获知总量应使用 null。
+所有列表均返回来源、查询时间、实际返回条数、过滤后总条数及截断标记。告警 count 是源接口记录的事件次数（Mock 为虚构数据），total_count 是完整扫描后符合条件的告警记录数，不是事件次数之和。
 
 示例调用参数：
 
@@ -73,19 +74,51 @@ ITSM_ACTUAL_END_FIELD=actual_end
 
 实际起止时间均为空的记录不纳入实际执行查询；仅一端存在、格式错误或系统字段缺失会明确报映射错误。`ITSM_EXECUTION_STATUS_FIELD` 可选，必须指向执行结果而非流程状态；未配置时 `status=unknown`，配置后未知字典值保留为 `unrecognized:<原值>`。不会将工单流程状态 3（已完成）解释为变更执行成功。`ITSM_DESCRIPTION_FIELD` 可选。关联 CI 按文档的嵌套数组结构解析；其他结构明确报错，待现场样例确认后扩展。
 
-告警尚无接口契约，继续返回 `upstream_adapter_not_configured`。Mock 三个工具保持可用。通过 `httptest` 契约测试验证鉴权参数、GET/POST、分页基数、表单映射、CI 过滤、扫描上限和异常响应；真实环境连通性与字段配置仍需联调。
+Mock 四个工具保持可用。通过 `httptest` 契约测试验证鉴权参数、GET/POST、分页基数、表单映射、CI 过滤、扫描上限和异常响应；真实环境连通性与字段配置仍需联调。
+
+## Alert 告警与 Monitor 监控
+
+依据 `Alert-openAPI-R18版本.docx` 与 `Monitor-openapi-R18.docx`。共用 `OPS_API_BASE_URL` 和查询参数 `apikey`。保留既有三个工具的输入，新增第四个只读工具 `get_metrics`。
+
+**告警查询：** `GET /alert/openapi/v2/incident/query`，按每个 CI 传 `resObjectId`、`firstBegin`、`firstEnd`、`pageNo`（从 1 开始）、`pageSize` 和 `selectMain=false`。本地再次校验 CI 与时间窗口，统一按首次发生时间倒序排序后截取。`count` 必须来自源数据，不能用列表行数替代；等级 3/2/1/0/-1 映射 critical/error/warning/ok/remind，未知值保留为 `unrecognized:<值>`。列表项若仅有 id 或缺少必要详情，调用 `GET /alert/openapi/v2/incident/getIncidentById?incidentId=...` 补齐；详情按文档字段表解析为根对象。
+
+R18 文档没有给出列表响应外层 JSON，必须设置 `ALERT_LIST_JSON_POINTER`。例如**仅当现场响应确实为** `{"data":{"items":[],"total":0}}` 时配置：
+
+```sh
+ALERT_LIST_JSON_POINTER=/data/items
+ALERT_TOTAL_JSON_POINTER=/data/total
+```
+
+根数组使用 `ALERT_LIST_JSON_POINTER='$'`；总数字段未提供时 `ALERT_TOTAL_JSON_POINTER` 留空，通过末页不足 pageSize 判断扫描结束。JSON pointer 使用 `/` 分隔对象键，键中的 `/` 和 `~` 分别转义为 `~1` 和 `~0`。当前不支持数组索引路径。未配置列表路径时报 `upstream_mapping_required`，不会猜测外层结构。缺失列表、null 列表、错误状态码、重复告警 ID、跨 CI 记录及异常分页均报错。
+
+`ALERT_TIME_UNIT` 默认 `milliseconds`，可选 `seconds`，同时控制首次时间查询参数和返回时间解析。入站告警示例使用毫秒，但列表首次时间字段只标为 long，因此上线前必须用响应与已知告警时间核对。最终输出为 RFC3339 UTC。时间范围仍采用半开区间，恰好落在 end_time 的记录排除。
+
+告警与指标查询先分页读取 CMDB 直接配置项并验证系统归属；拒绝未关联的 CI。CMDB 归属扫描最多 `MAX_UPSTREAM_PAGES` 页；告警随后对所有选中 CI 共用最多该数量的列表页预算。完整系统查询最多覆盖 `MAX_RESULTS` 个 CI，超出时要求指定 `ci_ids`。不完整扫描返回明确错误，不将局部结果伪装成完整结果。源分页不提供快照，扫描期间总数变化会报错，其他并发变化仍需现场评估。
+
+**监控查询：** `POST /monitor/openapi/v2/ci/getCiLastMetricValue`，请求体为 `{"ciId":"CI001","metrics":["system.cpu.pct_usage"]}`，按文档解析 `data` 数组内的 `code`、字符串 `value`、布尔 `tags`（缺失为 null）。保留指标值原始字符串，不猜测单位。结果只返回请求的指标，缺失指标不补零；空 data 返回空集合，错误包或未知结构报错。指标编码最多 128 字符，允许字母、数字、下划线、点、冒号、短横线；不能重复，数量最多 `MAX_RESULTS`。limit 默认 MAX_RESULTS，限制返回的值条数，多实例值也计入条数。
+
+该文档没有历史指标查询接口，也没有最近值的采样时间。`meta.retrieved_at` 仅表示查询时间，不能用于判断数据新鲜度。不调用实时采集、批量启停、策略变更、告警关闭/接手/解决/通知等接口。
+
+本地 Mock 演示：
+
+```sh
+go run ./cmd/mcp-client -tool get_metrics -args '{"system_id":"SYS001","ci_id":"CI001","metrics":["system.cpu.pct_usage","system.mem.pct_usage"],"limit":10}'
+go run ./cmd/mcp-client -tool get_alerts -args '{"system_id":"SYS001","start_time":"2026-11-13T13:00:00+08:00","end_time":"2026-11-13T15:00:00+08:00","limit":10}'
+```
+
+后续联调需提供 `GET /alert/openapi/v2/incident/query` 的脱敏“有数据”和“空数据”响应，确认外层列表、总数、错误码、时间戳单位；同时核对 Monitor 最近值返回结构。所有测试样例为合成数据，尚未验证真实平台。
 
 ## 百度千帆联调
 
 1. 部署到千帆后端可达的批准网络，跨主机设置令牌，使用受控 HTTPS 网关并限制来源。
 2. 千帆添加第三方 MCP 工具，选择 Streamable HTTP，填写 `https://<批准域名>/mcp`。
-3. 配置 Authorization Header，初始化后应发现恰好三个工具。
+3. 配置 Authorization Header，初始化后应发现恰好四个工具。
 4. 查询 SYS001 CMDB，再用上述时间窗口查变更和告警，结合人工上传的维护手册生成引用 CHG001/ALT001 的排查建议。
 5. 验证错误 token、未知系统和非法时间窗口的行为。
 
-网关应保留 MCP 会话及协议 Header，允许 GET/POST/DELETE，不缓存或缓冲 SSE。401 检查服务令牌；403 检查 Origin 或系统范围；超时检查网络和上游；adapter_not_configured 表示真实平台映射尚未完成。
+网关应保留 MCP 会话及协议 Header，允许 GET/POST/DELETE，不缓存或缓冲 SSE。401 检查服务令牌；403 检查 Origin 或系统范围；超时检查网络和上游；upstream_mapping_required 表示缺少现场映射；upstream_invalid_response 表示响应与配置或文档不一致。
 
-阶段 A/B 已在本地实现，阶段 C 需在实际千帆环境验证。阶段 D 已实现 CMDB/ITSM 文档接口适配；现场模型配置、告警适配及平台验收仍需实际资料与测试环境。
+阶段 A/B 已在本地实现，阶段 C 需在实际千帆环境验证。阶段 D 已实现 CMDB/ITSM 文档接口适配；现场模型配置、告警响应外层映射及平台验收仍需实际资料与测试环境。
 
 ## 不依赖千帆的接口联调
 
@@ -111,7 +144,7 @@ go run ./cmd/mcp-client -tool get_system_info -args '{"system_id":"实际系统�
 go run ./cmd/mcp-client -tool search_changes -args '{"system_id":"实际系统资源ID","start_time":"2026-11-23T00:00:00+08:00","end_time":"2026-11-24T00:00:00+08:00","limit":10}'
 ```
 
-空 tool 执行工具发现；业务错误输出 MCP 结果并以非零退出码退出。时间和系统 ID 请替换成已知测试记录。HTTP 模式的告警仍未接入。
+空 tool 执行工具发现；业务错误输出 MCP 结果并以非零退出码退出。时间和系统 ID 请替换成已知测试记录。HTTP 告警需先配置响应列表路径。
 
 新版镜像包含调试二进制：
 
