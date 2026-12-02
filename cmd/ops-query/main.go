@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"flag"
 	"fmt"
+	"log/slog"
 	"os"
 	"time"
 )
@@ -26,6 +27,9 @@ func run() error {
 	if e != nil {
 		return e
 	}
+	var level slog.Level
+	_ = level.UnmarshalText([]byte(c.LogLevel))
+	slog.SetDefault(slog.New(slog.NewJSONHandler(os.Stderr, &slog.HandlerOptions{Level: level})))
 	if c.Mode != "http" {
 		return fmt.Errorf("DATA_MODE=http required")
 	}

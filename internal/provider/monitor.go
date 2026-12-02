@@ -141,11 +141,49 @@ type alertRecord struct {
 	CIID        string          `json:"resObjectId"`
 	Name        string          `json:"name"`
 	Severity    json.RawMessage `json:"severity"`
-	First       *int64          `json:"firstOccurTime"`
-	Last        *int64          `json:"lastOccurTime"`
+	First       json.RawMessage `json:"firstOccurTime"`
+	Last        json.RawMessage `json:"lastOccurTime"`
 	Count       *int            `json:"count"`
 	Description string          `json:"description"`
 }
+
+// String timestamps do not determine the units of numeric request parameters.
+func (h *HTTP) parseAlertTime(raw json.RawMessage) (time.Time, error) {
+	var n int64
+	if len(raw) == 0 || string(raw) == "null" {
+		return time.Time{}, invalid()
+	}
+	if json.Unmarshal(raw, &n) == nil {
+		if n < 0 {
+			return time.Time{}, invalid()
+		}
+		t := h.alertTime(n)
+		if t.Year() > 9999 {
+			return time.Time{}, invalid()
+		}
+		return t, nil
+	}
+	var value string
+	if json.Unmarshal(raw, &value) != nil {
+		return time.Time{}, invalid()
+	}
+	if t, e := time.Parse(time.RFC3339Nano, value); e == nil {
+		return t, nil
+	}
+	if h.c.AlertTimezone == "" {
+		return time.Time{}, fmt.Errorf("upstream_mapping_required: ALERT_TIMEZONE for local alert timestamps")
+	}
+	loc, e := time.LoadLocation(h.c.AlertTimezone)
+	if e != nil {
+		return time.Time{}, fmt.Errorf("upstream_mapping_error: ALERT_TIMEZONE")
+	}
+	t, e := time.ParseInLocation("2006-01-02 15:04:05", value, loc)
+	if e != nil {
+		return time.Time{}, fmt.Errorf("upstream_mapping_error: invalid alert timestamp")
+	}
+	return t, nil
+}
+func missingAlertTime(raw json.RawMessage) bool { return len(raw) == 0 || string(raw) == "null" }
 
 func (h *HTTP) alertTime(v int64) time.Time {
 	if h.c.AlertTimeUnit == "seconds" {
@@ -232,6 +270,33 @@ func (h *HTTP) GetAlerts(ctx context.Context, q model.Query) (model.AlertResult,
 				return out, fmt.Errorf("upstream_pagination_changed")
 			}
 			expected = total
+			if h.c.AlertListPath == "/records" {
+				var paging struct {
+					Page  *int `json:"pageNo"`
+					Size  *int `json:"pageSize"`
+					Pages *int `json:"totalPage"`
+				}
+				if json.Unmarshal(b, &paging) != nil {
+					return out, invalid()
+				}
+				if paging.Page != nil && *paging.Page != page {
+					return out, fmt.Errorf("upstream_pagination_changed")
+				}
+				if paging.Size != nil && (*paging.Size < 1 || *paging.Size != h.c.MaxResults) {
+					return out, fmt.Errorf("upstream_pagination_changed")
+				}
+				if paging.Pages != nil {
+					if *paging.Pages < 0 {
+						return out, invalid()
+					}
+					if total > 0 {
+						expectedPages := (total-1)/h.c.MaxResults + 1
+						if *paging.Pages != expectedPages {
+							return out, invalid()
+						}
+					}
+				}
+			}
 			read += len(rows)
 			if total >= 0 && read > total {
 				return out, invalid()
@@ -241,25 +306,60 @@ func (h *HTTP) GetAlerts(ctx context.Context, q model.Query) (model.AlertResult,
 					return out, invalid()
 				}
 				seen[row.ID] = true
-				if row.First == nil || row.Last == nil || row.Count == nil || len(row.Severity) == 0 || row.CIID == "" {
+				if missingAlertTime(row.First) || missingAlertTime(row.Last) || row.Count == nil || len(row.Severity) == 0 || row.CIID == "" {
 					b, e = h.request(ctx, "GET", "/alert/openapi/v2/incident/getIncidentById", url.Values{"incidentId": {row.ID}}, nil)
 					if e != nil {
 						return out, e
 					}
 					id := row.ID
-					row = alertRecord{}
-					if e = decode(b, &row); e != nil {
+					detail := alertRecord{}
+					if e = decode(b, &detail); e != nil {
 						return out, e
 					}
-					if row.ID != id {
+					if detail.ID != id {
 						return out, invalid()
 					}
+					if detail.CIID != "" {
+						if row.CIID != "" && row.CIID != detail.CIID {
+							return out, invalid()
+						}
+						row.CIID = detail.CIID
+					}
+					if missingAlertTime(row.First) {
+						row.First = detail.First
+					}
+					if missingAlertTime(row.Last) {
+						row.Last = detail.Last
+					}
+					if row.Count == nil {
+						row.Count = detail.Count
+					}
+					if len(row.Severity) == 0 {
+						row.Severity = detail.Severity
+					}
+					if row.Name == "" {
+						row.Name = detail.Name
+					}
+					if row.Description == "" {
+						row.Description = detail.Description
+					}
+
 				}
-				if row.CIID != ci || row.First == nil || row.Last == nil || row.Count == nil || len(row.Severity) == 0 || string(row.Severity) == "null" || *row.Count < 0 || *row.First < 0 || *row.Last < *row.First {
+				if row.CIID == "" {
+					return out, fmt.Errorf("upstream_mapping_required: alert resObjectId missing in list and detail")
+				}
+				if row.CIID != ci || missingAlertTime(row.First) || missingAlertTime(row.Last) || row.Count == nil || len(row.Severity) == 0 || string(row.Severity) == "null" || *row.Count < 0 {
 					return out, invalid()
 				}
-				first, last := h.alertTime(*row.First), h.alertTime(*row.Last)
-				if first.Year() > 9999 || last.Year() > 9999 {
+				first, e := h.parseAlertTime(row.First)
+				if e != nil {
+					return out, e
+				}
+				last, e := h.parseAlertTime(row.Last)
+				if e != nil {
+					return out, e
+				}
+				if last.Before(first) {
 					return out, invalid()
 				}
 				if first.Before(start) || !first.Before(end) {

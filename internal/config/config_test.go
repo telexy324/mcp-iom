@@ -60,3 +60,25 @@ func TestAlertMappingConfig(t *testing.T) {
 		t.Fatalf("%v", e)
 	}
 }
+
+func TestAlertTimezone(t *testing.T) {
+	t.Setenv("ALERT_TIMEZONE", "invalid-zone")
+	if _, e := Load(); e == nil {
+		t.Fatal("invalid timezone accepted")
+	}
+	t.Setenv("ALERT_TIMEZONE", "Asia/Shanghai")
+	if _, e := Load(); e != nil {
+		t.Fatal(e)
+	}
+}
+
+func TestLoggingConfig(t *testing.T) {
+	for _, key := range []string{"LOG_LEVEL", "UPSTREAM_LOG", "UPSTREAM_LOG_BODY_LIMIT"} {
+		t.Run(key, func(t *testing.T) {
+			t.Setenv(key, "invalid")
+			if _, e := Load(); e == nil {
+				t.Fatal("invalid logging configuration accepted")
+			}
+		})
+	}
+}

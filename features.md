@@ -268,7 +268,7 @@ ITSM 从第 1 页开始扫描批准模型，读取表单后按系统、实际时
 
 两套接口共用 `OPS_API_BASE_URL`，查询参数 `apikey` 来自 `OPS_API_KEY`，ITSM 可另带 `ITSM_APP_KEY` 的 appkey。额外认证 Header 可配置。请求带 context，受整体超时、响应体大小限制，不重试、不跟随重定向。HTTP 模式要求基础地址、API Key 和批准系统范围，缺失时启动失败。
 
-2026-11-29 根据新增 Alert/Monitor R18 文档开发：告警调用 GET `/alert/openapi/v2/incident/query`，必要时调用 GET `/alert/openapi/v2/incident/getIncidentById`；监控调用 POST `/monitor/openapi/v2/ci/getCiLastMetricValue`。告警列表外层结构在文档中缺失，必须通过 ALERT_LIST_JSON_POINTER 配置，不应将本地契约测试等同于真实平台联调。详细配置与错误规则见 README 的 Alert/Monitor 章节。
+2026-11-29 根据新增 Alert/Monitor R18 文档开发：告警调用 GET `/alert/openapi/v2/incident/query`，必要时调用 GET `/alert/openapi/v2/incident/getIncidentById`；监控调用 POST `/monitor/openapi/v2/ci/getCiLastMetricValue`。2026-12-01 现场样例确认告警列表位于 records、总数位于 total，默认使用 /records 和 /total，仍支持覆盖 ALERT_LIST_JSON_POINTER，不应将本地契约测试等同于真实平台联调。详细配置与错误规则见 README 的 Alert/Monitor 章节。
 
 ### 5.2.1 告警与监控约定
 
@@ -317,9 +317,10 @@ OPS_API_BASE_URL=
 OPS_CMDB_PATH=/store/openapi/v2/resources/get
 OPS_CHANGES_PATH=/itsm/openapi/v3/tickets/query
 OPS_ALERTS_PATH=/alert/openapi/v2/incident/query
-ALERT_LIST_JSON_POINTER=
-ALERT_TOTAL_JSON_POINTER=
+ALERT_LIST_JSON_POINTER=/records
+ALERT_TOTAL_JSON_POINTER=/total
 ALERT_TIME_UNIT=milliseconds
+ALERT_TIMEZONE=
 OPS_MONITOR_PATH=/monitor/openapi/v2/ci/getCiLastMetricValue
 OPS_API_HEADER_NAME=
 OPS_API_HEADER_VALUE=
@@ -470,3 +471,19 @@ bank-ops-mcp/
 ---
 
 **交付重点：** 先确保“百度千帆 -> MCP -> 四个 Mock 查询工具”完整跑通，再根据行内一体化运维平台的接口调研结果接入真实数据。不要提前开发与当前目标无关的复杂功能。
+
+### 现场告警响应适配（2026-12-01）
+
+- 已支持 records/total 响应与可选 pageNo/pageSize/totalPage 一致性校验，分页从 1 开始；预算耗尽必须报错。
+- firstOccurTime/lastOccurTime 支持数字时间、RFC3339 字符串和无时区日期字符串；后者须明确配置 ALERT_TIMEZONE。ALERT_TIME_UNIT 继续控制数字时间与请求参数单位，不能由响应字符串推断请求参数单位。
+- 列表缺少 resObjectId 时使用详情补齐；详情仍缺少则报映射错误，不用实体名称或 appKey 推测系统/CI 归属。详情与列表 ID/CI 冲突必须拒绝。
+- count 保留上游重复次数，total_count 是筛选后的告警记录数；不输出认证数据与原始 appKey。测试数据全部合成。
+- 尚需现场确认：无时区日期所用时区、带 CI/时间筛选的响应、告警详情中的 CMDB 关联字段。Monitor 本次未获得新响应，保持既有最近指标查询契约。
+
+### 可配置上游调试日志（2026-12-01）
+
+- LOG_LEVEL 支持 debug/info/warn/error；UPSTREAM_LOG 支持 off（默认）、summary、body，上游日志统一为 DEBUG，同时受两项配置控制。
+- summary 记录请求编号、方法、主机、路径、HTTP 状态、耗时及安全错误分类；body 额外记录脱敏的参数与 JSON 请求/响应，包括 HTTP 错误响应。
+- 不打印原始 Header、凭据和不完整/非 JSON 响应。嵌套敏感字段及已配置密钥脱敏后再截断，UPSTREAM_LOG_BODY_LIMIT 默认 4096 字符、上限 65536。
+- 同一次请求/响应带相同进程内编号。HTTP success 不代表 Adapter 成功。off 或 INFO 以上级别不打印上游明细；提高日志级别也会过滤 INFO 审计。
+- server 和 ops-query 支持一致配置；CLI 调试日志写 stderr。配置启动时校验，修改 Docker 环境文件后重新创建容器生效。

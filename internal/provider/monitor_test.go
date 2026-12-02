@@ -257,3 +257,58 @@ func TestAlertFractionalBoundary(t *testing.T) {
 		t.Fatalf("%+v %v", out, e)
 	}
 }
+
+// Synthetic fixture follows the observed production shape without real identifiers or credentials.
+func TestObservedAlertResponse(t *testing.T) {
+	for _, scenario := range []string{"success", "no_timezone", "missing_ci", "wrong_ci", "wrong_page", "budget"} {
+		t.Run(scenario, func(t *testing.T) {
+			h, close := monitoringServer(t, func(w http.ResponseWriter, r *http.Request) {
+				if strings.HasSuffix(r.URL.Path, "getIncidentById") {
+					switch scenario {
+					case "missing_ci":
+						w.Write([]byte(`{"id":"A-SAMPLE"}`))
+					case "wrong_ci":
+						w.Write([]byte(`{"id":"A-SAMPLE","resObjectId":"CI999"}`))
+					default:
+						w.Write([]byte(`{"id":"A-SAMPLE","resObjectId":"CI001"}`))
+					}
+					return
+				}
+				page, total, pages := 1, 1, 1
+				if scenario == "wrong_page" {
+					page = 2
+				}
+				if scenario == "budget" {
+					total = 160559
+					pages = 160559
+				}
+				response := map[string]any{"pageNo": page, "pageSize": 1, "totalPage": pages, "total": total, "records": []any{map[string]any{"id": "A-SAMPLE", "name": "ContainerBackoff", "entityName": "synthetic/pod", "severity": 1, "count": 8, "firstOccurTime": "2026-10-10 11:07:41", "lastOccurTime": "2026-10-10 11:19:55", "appKey": "must-not-be-returned"}}}
+				json.NewEncoder(w).Encode(response)
+			})
+			defer close()
+			h.c.AlertListPath = "/records"
+			h.c.AlertTotalPath = "/total"
+			h.c.AlertTimezone = "Asia/Shanghai"
+			h.c.MaxResults = 1
+			h.c.MaxPages = 1
+			if scenario == "no_timezone" {
+				h.c.AlertTimezone = ""
+			}
+			q := model.Query{SystemID: "SYS001", Start: "2026-10-10T11:00:00+08:00", End: "2026-10-10T12:00:00+08:00", Limit: 1}
+			out, e := h.GetAlerts(context.Background(), q)
+			if scenario != "success" {
+				if e == nil {
+					t.Fatalf("expected error %+v", out)
+				}
+				return
+			}
+			if e != nil || len(out.Alerts) != 1 || out.Alerts[0].CIID != "CI001" || out.Alerts[0].Severity != "warning" || out.Alerts[0].Count != 8 || out.Alerts[0].First.Format("2006-01-02T15:04:05Z07:00") != "2026-10-10T11:07:41+08:00" {
+				t.Fatalf("%+v %v", out, e)
+			}
+			b, _ := json.Marshal(out)
+			if strings.Contains(string(b), "must-not-be-returned") {
+				t.Fatal("credential leak")
+			}
+		})
+	}
+}

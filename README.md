@@ -82,16 +82,22 @@ Mock 四个工具保持可用。通过 `httptest` 契约测试验证鉴权参数
 
 **告警查询：** `GET /alert/openapi/v2/incident/query`，按每个 CI 传 `resObjectId`、`firstBegin`、`firstEnd`、`pageNo`（从 1 开始）、`pageSize` 和 `selectMain=false`。本地再次校验 CI 与时间窗口，统一按首次发生时间倒序排序后截取。`count` 必须来自源数据，不能用列表行数替代；等级 3/2/1/0/-1 映射 critical/error/warning/ok/remind，未知值保留为 `unrecognized:<值>`。列表项若仅有 id 或缺少必要详情，调用 `GET /alert/openapi/v2/incident/getIncidentById?incidentId=...` 补齐；详情按文档字段表解析为根对象。
 
-R18 文档没有给出列表响应外层 JSON，必须设置 `ALERT_LIST_JSON_POINTER`。例如**仅当现场响应确实为** `{"data":{"items":[],"total":0}}` 时配置：
+现场样例已确认外层为 `records` / `total`，默认配置如下：
 
-```sh
-ALERT_LIST_JSON_POINTER=/data/items
-ALERT_TOTAL_JSON_POINTER=/data/total
+```dotenv
+ALERT_LIST_JSON_POINTER=/records
+ALERT_TOTAL_JSON_POINTER=/total
+ALERT_TIME_UNIT=milliseconds
+# 仅在确认平台无时区字符串采用北京时间后填写
+ALERT_TIMEZONE=Asia/Shanghai
 ```
 
-根数组使用 `ALERT_LIST_JSON_POINTER='$'`；总数字段未提供时 `ALERT_TOTAL_JSON_POINTER` 留空，通过末页不足 pageSize 判断扫描结束。JSON pointer 使用 `/` 分隔对象键，键中的 `/` 和 `~` 分别转义为 `~1` 和 `~0`。当前不支持数组索引路径。未配置列表路径时报 `upstream_mapping_required`，不会猜测外层结构。缺失列表、null 列表、错误状态码、重复告警 ID、跨 CI 记录及异常分页均报错。
+字符串时间支持 RFC3339，以及 `yyyy-MM-dd HH:mm:ss`。无时区字符串必须配置 ALERT_TIMEZONE，不使用容器默认时区。数字时间仍由 ALERT_TIME_UNIT（milliseconds/seconds）控制；该配置也控制 firstBegin/firstEnd 查询参数。响应字符串不能证明查询参数单位，仍需现场确认。结果输出 RFC3339，保留显式时区；范围为首次发生时间半开区间。
 
-`ALERT_TIME_UNIT` 默认 `milliseconds`，可选 `seconds`，同时控制首次时间查询参数和返回时间解析。入站告警示例使用毫秒，但列表首次时间字段只标为 long，因此上线前必须用响应与已知告警时间核对。最终输出为 RFC3339 UTC。时间范围仍采用半开区间，恰好落在 end_time 的记录排除。
+其他外层结构可覆盖 JSON pointer；根数组用 `$`，未知总数可将 total pointer 设为空。缺失/null 列表、错误状态、重复 ID、跨 CI 或分页不一致均报错。已观察到的 pageNo/pageSize/totalPage 字段若存在则校验。页预算耗尽返回扫描上限错误，不能将 160559 条全局告警当成某个系统的总数。
+
+样例没有 resObjectId，程序会按告警 ID 查询详情补齐并验证与 CMDB CI 一致；若详情也没有该字段，返回明确映射错误。不会把 entityName、Pod 名称、appKey 当作 CI ID，也不会仅凭请求里的 CI 参数认定归属。详情补齐时保留列表已提供的时间和次数。输出白名单不包含 appKey、tenant 或 properties。
+
 
 告警与指标查询先分页读取 CMDB 直接配置项并验证系统归属；拒绝未关联的 CI。CMDB 归属扫描最多 `MAX_UPSTREAM_PAGES` 页；告警随后对所有选中 CI 共用最多该数量的列表页预算。完整系统查询最多覆盖 `MAX_RESULTS` 个 CI，超出时要求指定 `ci_ids`。不完整扫描返回明确错误，不将局部结果伪装成完整结果。源分页不提供快照，扫描期间总数变化会报错，其他并发变化仍需现场评估。
 
@@ -106,7 +112,7 @@ go run ./cmd/mcp-client -tool get_metrics -args '{"system_id":"SYS001","ci_id":"
 go run ./cmd/mcp-client -tool get_alerts -args '{"system_id":"SYS001","start_time":"2026-11-13T13:00:00+08:00","end_time":"2026-11-13T15:00:00+08:00","limit":10}'
 ```
 
-后续联调需提供 `GET /alert/openapi/v2/incident/query` 的脱敏“有数据”和“空数据”响应，确认外层列表、总数、错误码、时间戳单位；同时核对 Monitor 最近值返回结构。所有测试样例为合成数据，尚未验证真实平台。
+后续联调需提供 `GET /alert/openapi/v2/incident/query` 的脱敏“有数据”和“空数据”响应，继续确认空列表、错误码、查询时间戳单位、无时区时间的时区，以及详情 resObjectId；同时核对 Monitor 最近值返回结构。所有测试样例为合成数据，尚未验证真实平台。
 
 ## 百度千帆联调
 
@@ -156,3 +162,43 @@ docker exec mcp-iom /app/mcp-client -tool get_system_info -args '{"system_id":"�
 上述命令继承容器配置；自定义 PORT 或 MCP_PATH 时给 mcp-client 传入对应 endpoint。也可在联网构建环境使用 `CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -o ops-query ./cmd/ops-query` 编译独立程序带入内网，ARM 服务器改用 arm64；mcp-client 同理。
 
 Docker `--env-file` 中 JSON 外层不加单引号，例如 `ITSM_MODEL_TYPES={"实际模型ID":"change"}`；shell 加载时应保留外层单引号。不要把凭据写入镜像或提交到仓库。
+
+## 上游接口联调日志
+
+日志级别由 `LOG_LEVEL=debug|info|warn|error` 控制。上游请求与响应明细另外由 `UPSTREAM_LOG` 控制，默认 off；只有日志级别允许 DEBUG 时才输出。
+
+| 配置 | 内容 |
+|---|---|
+| UPSTREAM_LOG=off | 不打印上游请求和响应日志 |
+| UPSTREAM_LOG=summary | 方法、主机、路径、请求编号、HTTP 状态、耗时和安全错误分类 |
+| UPSTREAM_LOG=body | summary 加脱敏后的查询参数、JSON 请求体和响应体，包括非 200 的 JSON 错误响应 |
+
+联调配置：
+
+```dotenv
+LOG_LEVEL=debug
+UPSTREAM_LOG=body
+UPSTREAM_LOG_BODY_LIMIT=4096
+GIN_MODE=release
+```
+
+常规运行关闭接口明细：
+
+```dotenv
+LOG_LEVEL=info
+UPSTREAM_LOG=off
+```
+
+只关注警告和错误可设置 LOG_LEVEL=warn；此时 INFO 级工具审计也不输出。GIN_MODE 控制 Gin 框架模式，与日志级别不同；Docker 推荐保持 release，避免额外框架调试输出。
+
+`upstream_request` 与 `upstream_response` 使用相同 `upstream_request_id`（进程内递增），用于定位同一次请求。success 表示 HTTP 传输/读取成功，不代表后续字段映射成功；最终工具调用状态仍看 tool_call 审计或客户端错误。
+
+日志不输出请求/响应 Header；JSON 递归隐藏凭据字段（含 appKey、token、password）、headers、defaultValue、常见个人信息字段，替换配置的密钥及常见邮箱/手机号。先脱敏再按字符截断，每段默认最多 4096 字符，上限 65536；非 JSON、无法完整解析或超出响应体上限的内容用 OMITTED 提示，不原样打印。自定义业务文本无法保证自动识别所有敏感信息，body 档仅在需要时启用。
+
+修改 env 文件后重新创建容器，单纯 restart 不加载新环境变量。查看：
+
+```sh
+docker logs --since 5m -f mcp-iom
+```
+
+`ops-query` 同样支持这些配置，调试日志输出 stderr，查询结果保留在 stdout。日志配置不改变 MCP 结果与上游查询参数，也不会取消现有响应大小及超时限制。
