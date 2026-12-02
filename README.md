@@ -202,3 +202,15 @@ docker logs --since 5m -f mcp-iom
 ```
 
 `ops-query` 同样支持这些配置，调试日志输出 stderr，查询结果保留在 stdout。日志配置不改变 MCP 结果与上游查询参数，也不会取消现有响应大小及超时限制。
+
+## 按应用名称查询告警
+
+`get_alerts` 新增可选 `application_name`，表示 Alert 告警接入应用的名称，区别于告警名称 name、故障对象 entityName 和 CMDB 系统名称。仍需提供 system_id 和时间范围，以保持批准系统与 CI 查询边界。
+
+```sh
+docker exec mcp-iom /app/mcp-client -tool get_alerts -args '{"system_id":"SYS001","application_name":"示例支付应用","start_time":"2026-11-13T13:00:00+08:00","end_time":"2026-11-13T15:00:00+08:00","limit":10}'
+```
+
+上例可在 Mock 模式验证。真实模式先通过 GET `/alert/openapi/v2/application/queryByName?name=...` 解析 appKey，预期响应是文档定义的 JSON 字符串。空字符串表示无匹配，返回空集合；null、对象或其他格式返回映射错误，现场格式不同需据样例补充。然后在 CMDB 已验证的系统配置项告警中，按记录实际 appKey 精确过滤，再排序与 limit 截断。列表缺少 appKey 时查询详情，详情也缺少则明确报错。不会将应用名称传给告警 name 或 entityName 参数，也不假设列表支持未在文档定义的 appKey 筛选。
+
+该过滤发生在本地，因此应用告警较少不代表上游扫描较少；仍受 MAX_UPSTREAM_PAGES 和整体超时限制，超限返回错误，不返回伪完整结果。没有传 application_name 时保持原有查询行为。应用名最长 128 字符，不允许首尾空白或控制字符。响应仅附带 application_name，不输出 appKey；应用键查询的响应即使在 body 调试档也整段隐藏。当前 MCP 工具数量保持 4 个。

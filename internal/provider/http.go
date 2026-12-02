@@ -85,7 +85,11 @@ func (h *HTTP) request(ctx context.Context, method, path string, v url.Values, b
 				responseAttrs = append(responseAttrs, "error", requestErr.Error())
 			}
 			if h.c.UpstreamLog == "body" {
-				responseAttrs = append(responseAttrs, "response_body", h.logBody(responseBody))
+				if path == "/alert/openapi/v2/application/queryByName" {
+					responseAttrs = append(responseAttrs, "response_body", "[REDACTED: application key]")
+				} else {
+					responseAttrs = append(responseAttrs, "response_body", h.logBody(responseBody))
+				}
 			}
 			slog.DebugContext(ctx, "upstream_response", responseAttrs...)
 		}()

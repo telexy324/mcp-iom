@@ -40,15 +40,16 @@ type Change struct {
 	Status      string    `json:"status"`
 }
 type Alert struct {
-	ID       string    `json:"alert_id"`
-	SystemID string    `json:"system_id"`
-	CIID     string    `json:"ci_id"`
-	Name     string    `json:"name"`
-	Severity string    `json:"severity"`
-	First    time.Time `json:"first_seen"`
-	Last     time.Time `json:"last_seen"`
-	Count    int       `json:"count"`
-	Summary  string    `json:"summary"`
+	ApplicationName string    `json:"application_name,omitempty"`
+	ID              string    `json:"alert_id"`
+	SystemID        string    `json:"system_id"`
+	CIID            string    `json:"ci_id"`
+	Name            string    `json:"name"`
+	Severity        string    `json:"severity"`
+	First           time.Time `json:"first_seen"`
+	Last            time.Time `json:"last_seen"`
+	Count           int       `json:"count"`
+	Summary         string    `json:"summary"`
 }
 type ChangeResult struct {
 	SystemID string   `json:"system_id"`
@@ -64,11 +65,12 @@ type SystemInput struct {
 	SystemID string `json:"system_id" jsonschema:"Business system identifier"`
 }
 type Query struct {
-	SystemID string   `json:"system_id"`
-	CIIDs    []string `json:"ci_ids,omitempty"`
-	Start    string   `json:"start_time"`
-	End      string   `json:"end_time"`
-	Limit    int      `json:"limit,omitempty"`
+	ApplicationName string   `json:"application_name,omitempty" jsonschema:"Optional exact Alert application name, not incident name or entity name"`
+	SystemID        string   `json:"system_id"`
+	CIIDs           []string `json:"ci_ids,omitempty"`
+	Start           string   `json:"start_time"`
+	End             string   `json:"end_time"`
+	Limit           int      `json:"limit,omitempty"`
 }
 
 // Monitor values are latest recorded values; retrieval time is not sample time.

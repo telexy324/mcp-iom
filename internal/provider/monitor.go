@@ -137,6 +137,7 @@ func checkEnvelope(b []byte) error {
 }
 
 type alertRecord struct {
+	AppKey      string          `json:"appKey"`
 	ID          string          `json:"id"`
 	CIID        string          `json:"resObjectId"`
 	Name        string          `json:"name"`
@@ -225,6 +226,17 @@ func (h *HTTP) GetAlerts(ctx context.Context, q model.Query) (model.AlertResult,
 	if e != nil {
 		return out, e
 	}
+	appKey := ""
+	if q.ApplicationName != "" {
+		appKey, e = h.applicationKey(ctx, q.ApplicationName)
+		if e != nil {
+			return out, e
+		}
+		if appKey == "" {
+			out.Meta = meta("alert", 0, q.Limit)
+			return out, nil
+		}
+	}
 	seen := map[string]bool{}
 	pages := 0
 	for _, ci := range ids {
@@ -306,7 +318,7 @@ func (h *HTTP) GetAlerts(ctx context.Context, q model.Query) (model.AlertResult,
 					return out, invalid()
 				}
 				seen[row.ID] = true
-				if missingAlertTime(row.First) || missingAlertTime(row.Last) || row.Count == nil || len(row.Severity) == 0 || row.CIID == "" {
+				if missingAlertTime(row.First) || missingAlertTime(row.Last) || row.Count == nil || len(row.Severity) == 0 || row.CIID == "" || (appKey != "" && row.AppKey == "") {
 					b, e = h.request(ctx, "GET", "/alert/openapi/v2/incident/getIncidentById", url.Values{"incidentId": {row.ID}}, nil)
 					if e != nil {
 						return out, e
@@ -318,6 +330,12 @@ func (h *HTTP) GetAlerts(ctx context.Context, q model.Query) (model.AlertResult,
 					}
 					if detail.ID != id {
 						return out, invalid()
+					}
+					if detail.AppKey != "" {
+						if row.AppKey != "" && row.AppKey != detail.AppKey {
+							return out, invalid()
+						}
+						row.AppKey = detail.AppKey
 					}
 					if detail.CIID != "" {
 						if row.CIID != "" && row.CIID != detail.CIID {
@@ -351,6 +369,14 @@ func (h *HTTP) GetAlerts(ctx context.Context, q model.Query) (model.AlertResult,
 				if row.CIID != ci || missingAlertTime(row.First) || missingAlertTime(row.Last) || row.Count == nil || len(row.Severity) == 0 || string(row.Severity) == "null" || *row.Count < 0 {
 					return out, invalid()
 				}
+				if appKey != "" {
+					if row.AppKey == "" {
+						return out, fmt.Errorf("upstream_mapping_required: alert appKey missing")
+					}
+					if row.AppKey != appKey {
+						continue
+					}
+				}
 				first, e := h.parseAlertTime(row.First)
 				if e != nil {
 					return out, e
@@ -377,7 +403,7 @@ func (h *HTTP) GetAlerts(ctx context.Context, q model.Query) (model.AlertResult,
 				if !ok {
 					severity = "unrecognized:" + level
 				}
-				out.Alerts = append(out.Alerts, model.Alert{ID: row.ID, SystemID: q.SystemID, CIID: ci, Name: row.Name, Severity: severity, First: first, Last: last, Count: *row.Count, Summary: row.Description})
+				out.Alerts = append(out.Alerts, model.Alert{ApplicationName: q.ApplicationName, ID: row.ID, SystemID: q.SystemID, CIID: ci, Name: row.Name, Severity: severity, First: first, Last: last, Count: *row.Count, Summary: row.Description})
 			}
 			if (total >= 0 && read == total) || (total < 0 && len(rows) < h.c.MaxResults) {
 				complete = true

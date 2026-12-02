@@ -16,6 +16,7 @@ import (
 	"regexp"
 	"strings"
 	"time"
+	"unicode"
 )
 
 var identifier = regexp.MustCompile(`^[A-Za-z0-9_-]{1,64}$`)
@@ -35,6 +36,15 @@ func validateID(c config.Config, id string) error {
 	return nil
 }
 func validateQuery(c config.Config, q *model.Query) error {
+	if len([]rune(q.ApplicationName)) > 128 || q.ApplicationName != strings.TrimSpace(q.ApplicationName) {
+		return fmt.Errorf("invalid_argument: application_name must be trimmed and at most 128 characters")
+	}
+	for _, r := range q.ApplicationName {
+		if unicode.IsControl(r) {
+			return fmt.Errorf("invalid_argument: application_name contains control characters")
+		}
+	}
+
 	if e := validateID(c, q.SystemID); e != nil {
 		return e
 	}
@@ -165,7 +175,7 @@ func New(c config.Config, p provider.OpsProvider, log *slog.Logger) http.Handler
 		}
 		return
 	})
-	mcp.AddTool(s, &mcp.Tool{Name: "get_alerts", Description: "Read-only monitoring events from configured mock/platform provider; first_seen in [start_time,end_time), newest first. Counts are recorded event counts.", Annotations: &mcp.ToolAnnotations{ReadOnlyHint: true}}, func(ctx context.Context, r *mcp.CallToolRequest, q model.Query) (result *mcp.CallToolResult, out model.AlertResult, err error) {
+	mcp.AddTool(s, &mcp.Tool{Name: "get_alerts", Description: "Read-only monitoring events from configured mock/platform provider; optional application_name filters the Alert application within the authorized system, not incident/entity name; first_seen in [start_time,end_time), newest first. Counts are recorded event counts.", Annotations: &mcp.ToolAnnotations{ReadOnlyHint: true}}, func(ctx context.Context, r *mcp.CallToolRequest, q model.Query) (result *mcp.CallToolResult, out model.AlertResult, err error) {
 		start := time.Now()
 		defer func() { audit(log, "get_alerts", q, start, len(out.Alerts), err) }()
 		if err = validateQuery(c, &q); err != nil {
@@ -175,6 +185,7 @@ func New(c config.Config, p provider.OpsProvider, log *slog.Logger) http.Handler
 		defer cancel()
 		out, err = p.GetAlerts(ctx, q)
 		for i := range out.Alerts {
+			out.Alerts[i].ApplicationName = clean(c, out.Alerts[i].ApplicationName)
 			out.Alerts[i].ID = clean(c, out.Alerts[i].ID)
 			out.Alerts[i].Severity = clean(c, out.Alerts[i].Severity)
 			out.Alerts[i].Name = clean(c, out.Alerts[i].Name)

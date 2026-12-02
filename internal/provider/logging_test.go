@@ -79,3 +79,22 @@ func TestLogBodyLimits(t *testing.T) {
 		t.Fatal(got)
 	}
 }
+
+func TestApplicationKeyResponseNotLogged(t *testing.T) {
+	var logs bytes.Buffer
+	old := slog.Default()
+	slog.SetDefault(slog.New(slog.NewJSONHandler(&logs, &slog.HandlerOptions{Level: slog.LevelDebug})))
+	defer slog.SetDefault(old)
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { w.Write([]byte(`"dynamic-application-key"`)) }))
+	defer srv.Close()
+	c, _ := config.Load()
+	c.BaseURL = srv.URL
+	c.UpstreamLog = "body"
+	key, e := NewHTTP(c).applicationKey(context.Background(), "example")
+	if e != nil || key != "dynamic-application-key" {
+		t.Fatal(e)
+	}
+	if strings.Contains(logs.String(), key) {
+		t.Fatal("application credential leaked")
+	}
+}

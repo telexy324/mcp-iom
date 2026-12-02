@@ -103,7 +103,7 @@ func (m *Mock) GetAlerts(ctx context.Context, q model.Query) (model.AlertResult,
 	s, _ := time.Parse(time.RFC3339, q.Start)
 	e, _ := time.Parse(time.RFC3339, q.End)
 	for _, v := range m.Alerts {
-		if v.SystemID == q.SystemID && matches(q.CIIDs, v.CIID) && !v.First.Before(s) && v.First.Before(e) {
+		if (q.ApplicationName == "" || v.ApplicationName == q.ApplicationName) && v.SystemID == q.SystemID && matches(q.CIIDs, v.CIID) && !v.First.Before(s) && v.First.Before(e) {
 			r.Alerts = append(r.Alerts, v)
 		}
 	}

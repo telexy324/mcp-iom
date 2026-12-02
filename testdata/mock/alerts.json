@@ -8,7 +8,8 @@
     "first_seen": "2026-11-13T14:01:00+08:00",
     "last_seen": "2026-11-13T14:05:00+08:00",
     "count": 12,
-    "summary": "虚构应用连接超时"
+    "summary": "虚构应用连接超时",
+    "application_name": "示例支付应用"
   },
   {
     "system_id": "SYS002",
@@ -19,6 +20,7 @@
     "first_seen": "2026-11-13T14:01:00+08:00",
     "last_seen": "2026-11-13T14:05:00+08:00",
     "count": 12,
-    "summary": "虚构应用连接超时"
+    "summary": "虚构应用连接超时",
+    "application_name": "其他应用"
   }
 ]

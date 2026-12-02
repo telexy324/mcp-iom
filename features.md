@@ -487,3 +487,11 @@ bank-ops-mcp/
 - 不打印原始 Header、凭据和不完整/非 JSON 响应。嵌套敏感字段及已配置密钥脱敏后再截断，UPSTREAM_LOG_BODY_LIMIT 默认 4096 字符、上限 65536。
 - 同一次请求/响应带相同进程内编号。HTTP success 不代表 Adapter 成功。off 或 INFO 以上级别不打印上游明细；提高日志级别也会过滤 INFO 审计。
 - server 和 ops-query 支持一致配置；CLI 调试日志写 stderr。配置启动时校验，修改 Docker 环境文件后重新创建容器生效。
+
+### 按 Alert 应用名称查询告警（2026-12-02）
+
+- get_alerts 增加可选 application_name，语义为 Alert 告警接入应用名称；system_id、起止时间和原有授权校验保持必需。
+- 使用文档 GET /alert/openapi/v2/application/queryByName（name 参数）解析 JSON 字符串 appKey；不提供原始密钥到模型。空字符串返回空集合，未知结构/错误报映射错误。
+- 对已验证的系统 CI 告警按 appKey 精确过滤，在过滤后排序和截断。缺失应用键时详情补齐；仍缺失则报错。禁止把告警名称、实体名或系统名当作应用名称。
+- 继续执行分页预算、时间边界、整体超时、重复告警和 CI 归属校验。应用键查询响应不进入 body 日志；输出增加可选 application_name。
+- Mock 提供“示例支付应用”和其他应用的隔离案例；不新增第五个工具，不实现全租户无界应用告警扫描。
