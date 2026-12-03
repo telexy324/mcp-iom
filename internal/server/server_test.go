@@ -55,7 +55,7 @@ func TestMCP(t *testing.T) {
 	}
 	defer session.Close()
 	list, e := session.ListTools(ctx, nil)
-	if e != nil || len(list.Tools) != 4 {
+	if e != nil || len(list.Tools) != 8 {
 		t.Fatalf("list: %v %v", list, e)
 	}
 	for _, name := range []string{"get_system_info", "search_changes", "get_alerts", "get_metrics"} {

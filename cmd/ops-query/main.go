@@ -22,6 +22,7 @@ func main() {
 func run() error {
 	kind := flag.String("query", "", "cmdb_relation_types, cmdb_attributes, or itsm_fields")
 	filter := flag.String("filter", "", "CMDB class code or ITSM field keyword")
+	args := flag.String("args", "{}", "List forwarding JSON: query (string arrays), body (object)")
 	flag.Parse()
 	c, e := config.Load()
 	if e != nil {
@@ -35,7 +36,18 @@ func run() error {
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), time.Duration(c.Timeout)*time.Second)
 	defer cancel()
-	out, e := provider.NewHTTP(c).QueryMetadata(ctx, *kind, *filter)
+	var out any
+	h := provider.NewHTTP(c)
+	switch *kind {
+	case "cmdb_resources", "tickets", "alerts", "monitor_resources":
+		var input provider.ListQuery
+		if e = json.Unmarshal([]byte(*args), &input); e != nil {
+			return fmt.Errorf("invalid list arguments: %w", e)
+		}
+		out, e = h.List(ctx, *kind, input)
+	default:
+		out, e = h.QueryMetadata(ctx, *kind, *filter)
+	}
 	if e != nil {
 		return e
 	}

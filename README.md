@@ -214,3 +214,22 @@ docker exec mcp-iom /app/mcp-client -tool get_alerts -args '{"system_id":"SYS001
 上例可在 Mock 模式验证。真实模式先通过 GET `/alert/openapi/v2/application/queryByName?name=...` 解析 appKey，预期响应是文档定义的 JSON 字符串。空字符串表示无匹配，返回空集合；null、对象或其他格式返回映射错误，现场格式不同需据样例补充。然后在 CMDB 已验证的系统配置项告警中，按记录实际 appKey 精确过滤，再排序与 limit 截断。列表缺少 appKey 时查询详情，详情也缺少则明确报错。不会将应用名称传给告警 name 或 entityName 参数，也不假设列表支持未在文档定义的 appKey 筛选。
 
 该过滤发生在本地，因此应用告警较少不代表上游扫描较少；仍受 MAX_UPSTREAM_PAGES 和整体超时限制，超限返回错误，不返回伪完整结果。没有传 application_name 时保持原有查询行为。应用名最长 128 字符，不允许首尾空白或控制字符。响应仅附带 application_name，不输出 appKey；应用键查询的响应即使在 body 调试档也整段隐藏。当前 MCP 工具数量保持 4 个。
+
+## 四类基础列表请求转发
+
+list_cmdb_resources、list_tickets、list_alerts、list_monitor_resources 始终注册，总计 8 个工具。ENABLE_BASIC_QUERIES 已不控制工具注册。HTTP 模式转发请求，Mock 模式明确报不支持。
+
+输入统一为 query（URL 参数名到字符串数组）和 body（平台原始 JSON 对象），均可省略。CMDB/ITSM 使用 POST，Alert/Monitor 使用 GET。没有参数时 POST 发送空对象。不强制资源类型、时间、页码或条数，不注入默认筛选；不转换页码或时间，参数是否有效由平台判断。固定查询接口和服务端认证保持不变。
+
+```sh
+docker exec mcp-iom /app/mcp-client -tool list_alerts -args '{}'
+docker exec mcp-iom /app/mcp-client -tool list_alerts -args '{"query":{"pageNo":["1"],"pageSize":["20"]}}'
+docker exec mcp-iom /app/mcp-client -tool list_cmdb_resources -args '{"body":{"pageNum":0,"pageSize":20,"needCount":true}}'
+docker exec mcp-iom /app/mcp-client -tool list_tickets -args '{"body":{"page_index":1,"page_size":20}}'
+docker exec mcp-iom /app/mcp-client -tool list_monitor_resources -args '{"query":{"class_code":["PCServer"],"page_num":["1"],"page_size":["20"]}}'
+docker exec mcp-iom /app/ops-query -query alerts -args '{"query":{"pageSize":["20"]}}'
+```
+
+输出 data 保留平台 JSON 外层及业务字段，不再投影或重新统计；敏感字段和已配置凭据仍脱敏。非 JSON 内容不原样输出。HTTP 200 中业务错误 JSON 原样保留结构，非 200 保持安全错误分类。MAX_RESPONSE_BYTES、HTTP 超时及 MCP 入站请求体限制仍生效；日志独立脱敏截断。
+
+原有四个业务工具约束不变。旧列表顶层 page/page_size/class_code/start_time 参数和 CLI 快捷旗标已改为 query/body 参数格式，请刷新 Open WebUI 的工具发现。

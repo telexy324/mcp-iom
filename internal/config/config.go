@@ -13,6 +13,7 @@ import (
 )
 
 type Config struct {
+	EnableBasicQueries                                                                                                             bool
 	UpstreamLog                                                                                                                    string
 	LogBodyLimit                                                                                                                   int
 	Addr, Port, Path, Token, Mode, MockDir, BaseURL, HeaderName, HeaderValue, CMDBPath, ChangesPath, AlertsPath, GinMode, LogLevel string
@@ -32,6 +33,10 @@ func env(k, d string) string {
 }
 func Load() (c Config, err error) {
 	c = Config{Addr: env("MCP_LISTEN_ADDR", "127.0.0.1"), Port: env("PORT", "8080"), Path: env("MCP_PATH", "/mcp"), Token: env("MCP_AUTH_TOKEN", ""), Mode: env("DATA_MODE", "mock"), MockDir: env("MOCK_DATA_DIR", "testdata/mock"), BaseURL: env("OPS_API_BASE_URL", ""), HeaderName: env("OPS_API_HEADER_NAME", ""), HeaderValue: env("OPS_API_HEADER_VALUE", ""), CMDBPath: env("OPS_CMDB_PATH", "/store/openapi/v2/resources/get"), ChangesPath: env("OPS_CHANGES_PATH", "/itsm/openapi/v3/tickets/query"), AlertsPath: env("OPS_ALERTS_PATH", "/alert/openapi/v2/incident/query"), GinMode: env("GIN_MODE", "debug"), LogLevel: env("LOG_LEVEL", "info")}
+	c.EnableBasicQueries, err = strconv.ParseBool(env("ENABLE_BASIC_QUERIES", "false"))
+	if err != nil {
+		return c, fmt.Errorf("invalid ENABLE_BASIC_QUERIES")
+	}
 	c.UpstreamLog = env("UPSTREAM_LOG", "off")
 	if c.UpstreamLog != "off" && c.UpstreamLog != "summary" && c.UpstreamLog != "body" {
 		return c, fmt.Errorf("invalid UPSTREAM_LOG")

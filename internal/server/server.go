@@ -210,6 +210,24 @@ func New(c config.Config, p provider.OpsProvider, log *slog.Logger) http.Handler
 		}
 		return
 	})
+	{
+		for _, kind := range []string{"cmdb_resources", "tickets", "alerts", "monitor_resources"} {
+			mcp.AddTool(s, &mcp.Tool{Name: "list_" + kind, Description: "Forward to the fixed platform list endpoint. query contains native URL parameters as string arrays; body contains native POST JSON. No required business filters or pagination defaults. Platform account determines scope. Response data preserves all upstream fields.", Annotations: &mcp.ToolAnnotations{ReadOnlyHint: true}}, func(ctx context.Context, r *mcp.CallToolRequest, q provider.ListQuery) (result *mcp.CallToolResult, out provider.ListResult, err error) {
+				started := time.Now()
+				defer func() {
+					audit(log, "list_"+kind, model.Query{}, started, 0, err)
+				}()
+				h, ok := p.(*provider.HTTP)
+				if !ok {
+					return nil, out, fmt.Errorf("unsupported: basic lists require DATA_MODE=http")
+				}
+				ctx, cancel := context.WithTimeout(ctx, time.Duration(c.Timeout)*time.Second)
+				defer cancel()
+				out, err = h.List(ctx, kind, q)
+				return
+			})
+		}
+	}
 	gin.SetMode(c.GinMode)
 	g := gin.New()
 	g.Use(gin.Recovery())
